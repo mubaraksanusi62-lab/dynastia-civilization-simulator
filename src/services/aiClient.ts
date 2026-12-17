@@ -12,7 +12,12 @@ export interface ProviderStatusInfo {
 
 export type ProvidersStatusMap = Record<'openrouter' | 'nvidia', ProviderStatusInfo>;
 
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
 export async function fetchProvidersStatus(): Promise<ProvidersStatusMap | null> {
+  if (isBrowserOffline()) return null;
   try {
     const res = await fetch('/api/ai/providers/status');
     if (!res.ok) return null;
@@ -24,6 +29,7 @@ export async function fetchProvidersStatus(): Promise<ProvidersStatusMap | null>
 }
 
 export async function fetchProviderModels(provider: Exclude<AIProviderId, 'local'>): Promise<string[]> {
+  if (isBrowserOffline()) return [];
   try {
     const res = await fetch(`/api/ai/models/${provider}`);
     if (!res.ok) return [];
@@ -38,6 +44,14 @@ export async function testProviderConnection(
   provider: Exclude<AIProviderId, 'local'>,
   model?: string
 ): Promise<{ ok: boolean; latencyMs: number; model: string; message: string }> {
+  if (isBrowserOffline()) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      model: model || '',
+      message: 'Device is offline. Reconnect to test cloud AI providers.',
+    };
+  }
   try {
     const res = await fetch('/api/ai/providers/test', {
       method: 'POST',
@@ -67,6 +81,15 @@ export async function requestKingdomAIDecision(
   const provider = k.aiConfig.provider;
   if (!k.aiConfig.enabled || (provider !== 'openrouter' && provider !== 'nvidia')) {
     return { decision: generateFallbackDecision(world, kingdomId), usedFallback: true, source: 'local' };
+  }
+
+  if (isBrowserOffline()) {
+    return {
+      decision: generateFallbackDecision(world, kingdomId),
+      usedFallback: true,
+      source: 'local',
+      error: 'Offline mode: used local heuristic strategy.',
+    };
   }
 
   const context = buildScopedKingdomPromptContext(world, kingdomId);

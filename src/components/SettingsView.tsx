@@ -8,6 +8,9 @@ import {
 } from '../services/aiClient';
 import { signInWithGoogle, signOutUser } from '../services/firebase';
 import { SavedWorldSummary } from '../services/worldPersistence';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { usePWAInstall } from '../hooks/usePWAInstall';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsViewProps {
   world: WorldState;
@@ -38,10 +41,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   >({});
   const [testingProvider, setTestingProvider] = useState<string | null>(null);
   const [cloudNotice, setCloudNotice] = useState<string | null>(null);
+  const isOnline = useOnlineStatus();
+  const { isInstalled } = usePWAInstall();
 
   useEffect(() => {
-    fetchProvidersStatus().then(setProviderStatus);
-  }, []);
+    if (isOnline) {
+      fetchProvidersStatus().then(setProviderStatus);
+    }
+  }, [isOnline]);
 
   const handleTest = async (provider: Exclude<AIProviderId, 'local'>) => {
     setTestingProvider(provider);
@@ -78,13 +85,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto w-full flex flex-col gap-5">
-      <div>
-        <h1 className="font-headline text-2xl sm:text-3xl font-semibold text-primary tracking-wide">
-          Simulation Settings, Providers &amp; Saves
-        </h1>
-        <p className="text-xs sm:text-sm text-on-surface-variant">
-          Configure AI decision pacing, verify server-managed AI providers, and manage local or cloud world saves.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="font-headline text-2xl sm:text-3xl font-semibold text-primary tracking-wide">
+            Simulation Settings, Providers &amp; Saves
+          </h1>
+          <p className="text-xs sm:text-sm text-on-surface-variant">
+            Configure AI decision pacing, verify server-managed AI providers, and manage local or cloud world saves.
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton variant="primary" />
+          {isInstalled && (
+            <span className="px-2.5 py-1 rounded bg-success-container text-on-success-container font-label text-xs font-semibold">
+              Installed App Mode
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Server AI Provider Status (No Secrets Exposed) */}
@@ -244,10 +261,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <>
                 <button
                   type="button"
+                  disabled={!isOnline}
                   onClick={handleCloudSaveClick}
-                  className="px-3 py-1.5 rounded bg-primary text-on-primary text-xs font-label font-semibold"
+                  className="px-3 py-1.5 rounded bg-primary text-on-primary text-xs font-label font-semibold disabled:opacity-50"
                 >
-                  Save to Cloud
+                  {isOnline ? 'Save to Cloud' : 'Cloud Offline'}
                 </button>
                 <button
                   type="button"
@@ -260,10 +278,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ) : (
               <button
                 type="button"
+                disabled={!isOnline}
                 onClick={handleGoogleLogin}
-                className="px-3 py-1.5 rounded bg-primary text-on-primary text-xs font-label font-semibold"
+                className="px-3 py-1.5 rounded bg-primary text-on-primary text-xs font-label font-semibold disabled:opacity-50"
               >
-                Sign In with Google
+                {isOnline ? 'Sign In with Google' : 'Sign In (Offline)'}
               </button>
             )}
           </div>

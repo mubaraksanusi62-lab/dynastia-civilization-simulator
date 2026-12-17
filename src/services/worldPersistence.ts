@@ -177,13 +177,28 @@ export function saveWorldLocally(world: WorldState): SavedWorldSummary {
     source: 'local',
   };
 
+  const serialized = JSON.stringify(snapshot);
   try {
-    localStorage.setItem(`${LOCAL_WORLD_PREFIX}${id}`, JSON.stringify(snapshot));
+    localStorage.setItem(`${LOCAL_WORLD_PREFIX}${id}`, serialized);
     const index = listLocalWorlds().filter((w) => w.id !== id);
     index.unshift(summary);
     localStorage.setItem(LOCAL_INDEX_KEY, JSON.stringify(index.slice(0, 12)));
   } catch (err) {
-    console.warn('LocalStorage save failed:', err);
+    // On storage quota pressure (common on low-storage Android devices), compact non-essential logs and retry safely
+    try {
+      snapshot.chronicle = snapshot.chronicle.slice(0, 100);
+      for (const k of snapshot.kingdoms) {
+        if (k.aiConfig?.decisionHistory?.length > 8) {
+          k.aiConfig.decisionHistory = k.aiConfig.decisionHistory.slice(0, 8);
+        }
+      }
+      localStorage.setItem(`${LOCAL_WORLD_PREFIX}${id}`, JSON.stringify(snapshot));
+      const index = listLocalWorlds().filter((w) => w.id !== id);
+      index.unshift(summary);
+      localStorage.setItem(LOCAL_INDEX_KEY, JSON.stringify(index.slice(0, 8)));
+    } catch (retryErr) {
+      console.warn('LocalStorage save failed:', retryErr ?? err);
+    }
   }
   return summary;
 }
@@ -211,6 +226,9 @@ export function deleteLocalWorld(worldId: string) {
 }
 
 export async function saveWorldToCloud(world: WorldState): Promise<SavedWorldSummary> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('You are offline. Your world is saved locally and can sync to Cloud Firestore once reconnected.');
+  }
   const user = auth.currentUser;
   if (!user || !user.emailVerified) {
     throw new Error('Sign in with a verified Google account to save worlds to Cloud Firestore.');
@@ -312,6 +330,7 @@ export async function saveWorldToCloud(world: WorldState): Promise<SavedWorldSum
 }
 
 export async function listCloudWorlds(): Promise<SavedWorldSummary[]> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return [];
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return [];
   const path = 'worlds';
@@ -343,6 +362,9 @@ export async function listCloudWorlds(): Promise<SavedWorldSummary[]> {
 }
 
 export async function loadCloudWorld(worldId: string): Promise<WorldState | null> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Cannot load a Cloud Firestore world while offline. Use a local save or reconnect.');
+  }
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return null;
   const cleanId = sanitizeId(worldId);
@@ -410,6 +432,9 @@ export async function loadCloudWorld(worldId: string): Promise<WorldState | null
 }
 
 export async function deleteCloudWorld(worldId: string) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Cannot delete a Cloud Firestore world while offline.');
+  }
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return;
   const cleanId = sanitizeId(worldId);

@@ -63,7 +63,7 @@ export const WorldMapView: React.FC<WorldMapViewProps> = ({
     <div className="flex-1 flex flex-col lg:grid lg:grid-cols-12 gap-4 p-3 sm:p-4">
       {/* Left: Interactive Cartographic World Map */}
       <div className="lg:col-span-8 flex flex-col gap-3">
-        <div className="relative w-full min-h-[380px] lg:min-h-[560px] rounded-md bg-surface-container-lowest border border-outline-variant overflow-hidden flex flex-col justify-between">
+        <div className="relative w-full min-h-[280px] sm:min-h-[380px] lg:min-h-[560px] rounded-md bg-surface-container-lowest border border-outline-variant overflow-hidden flex flex-col justify-between">
           {/* Map Layer & Zoom Toolbar */}
           <div className="z-10 flex flex-wrap items-center justify-between gap-2 p-2.5">
             <div

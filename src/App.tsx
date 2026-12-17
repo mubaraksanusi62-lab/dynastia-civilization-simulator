@@ -1,18 +1,9 @@
 import { onAuthStateChanged, User } from 'firebase/auth';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AICouncilView } from './components/AICouncilView';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppShell, NavTab, SimSpeed } from './components/AppShell';
-import { CitizensView } from './components/CitizensView';
-import { DiplomacyView } from './components/DiplomacyView';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { GodModeView } from './components/GodModeView';
-import { KingdomDetailsView } from './components/KingdomDetailsView';
-import { MilitaryView } from './components/MilitaryView';
-import { SettingsView } from './components/SettingsView';
-import { TechnologyView } from './components/TechnologyView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { TitleMenuView } from './components/TitleMenuView';
-import { WorldChronicleView } from './components/WorldChronicleView';
-import { WorldGenView } from './components/WorldGenView';
 import { WorldMapView } from './components/WorldMapView';
 import {
   generateFallbackDecision,
@@ -36,6 +27,43 @@ import {
   saveWorldToCloud,
   setActiveWorldSession,
 } from './services/worldPersistence';
+
+const AICouncilView = lazy(() =>
+  import('./components/AICouncilView').then((m) => ({ default: m.AICouncilView }))
+);
+const CitizensView = lazy(() =>
+  import('./components/CitizensView').then((m) => ({ default: m.CitizensView }))
+);
+const DiplomacyView = lazy(() =>
+  import('./components/DiplomacyView').then((m) => ({ default: m.DiplomacyView }))
+);
+const GodModeView = lazy(() =>
+  import('./components/GodModeView').then((m) => ({ default: m.GodModeView }))
+);
+const KingdomDetailsView = lazy(() =>
+  import('./components/KingdomDetailsView').then((m) => ({ default: m.KingdomDetailsView }))
+);
+const MilitaryView = lazy(() =>
+  import('./components/MilitaryView').then((m) => ({ default: m.MilitaryView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const TechnologyView = lazy(() =>
+  import('./components/TechnologyView').then((m) => ({ default: m.TechnologyView }))
+);
+const WorldChronicleView = lazy(() =>
+  import('./components/WorldChronicleView').then((m) => ({ default: m.WorldChronicleView }))
+);
+const WorldGenView = lazy(() =>
+  import('./components/WorldGenView').then((m) => ({ default: m.WorldGenView }))
+);
+
+const ViewLoadingFallback: React.FC = () => (
+  <div className="flex-1 flex items-center justify-center p-8 text-xs font-mono text-on-surface-variant">
+    Loading chronicle view...
+  </div>
+);
 
 const DEFAULT_WORLD_CONFIG: WorldConfig = {
   name: 'Aethelgard',
@@ -100,30 +128,43 @@ function DynastiaAppInner() {
     }
   }, [screenMode, speed]);
 
-  // Persist current playing world safely on page unload without touching other worlds
+  // Persist current playing world safely on unload, pagehide, and Android app backgrounding
   useEffect(() => {
-    const onBeforeUnload = () => {
+    const flushLocalSave = () => {
       if (screenMode === 'playing' && worldRef.current) {
         saveWorldLocally(worldRef.current);
       }
     };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushLocalSave();
+      }
+    };
+    window.addEventListener('beforeunload', flushLocalSave);
+    window.addEventListener('pagehide', flushLocalSave);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('beforeunload', flushLocalSave);
+      window.removeEventListener('pagehide', flushLocalSave);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [screenMode]);
 
-  // Boot Firestore connection check & Auth listener
+  // Boot Firestore connection check & Auth listener (skip remote test when offline)
   useEffect(() => {
-    testFirestoreConnection();
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+      testFirestoreConnection();
+    }
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
-      if (nextUser && nextUser.emailVerified) {
+      if (nextUser && nextUser.emailVerified && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
         try {
           const cloud = await listCloudWorlds();
           setSavedCloudWorlds(cloud);
         } catch {
           setSavedCloudWorlds([]);
         }
-      } else {
+      } else if (!nextUser) {
         setSavedCloudWorlds([]);
       }
     });
@@ -271,29 +312,37 @@ function DynastiaAppInner() {
 
   const handleLoadWorld = useCallback(
     async (id: string, source: 'local' | 'cloud') => {
-      // Save current playing world to its own ID slot before switching away
-      if (screenMode === 'playing' && worldRef.current && worldRef.current.id !== id) {
-        saveWorldLocally(worldRef.current);
-      }
-      const loaded = source === 'cloud' ? await loadCloudWorld(id) : loadLocalWorld(id);
-      if (loaded) {
-        activateWorld(loaded, 0, `Loaded ${loaded.config.name}`);
+      try {
+        // Save current playing world to its own ID slot before switching away
+        if (screenMode === 'playing' && worldRef.current && worldRef.current.id !== id) {
+          saveWorldLocally(worldRef.current);
+        }
+        const loaded = source === 'cloud' ? await loadCloudWorld(id) : loadLocalWorld(id);
+        if (loaded) {
+          activateWorld(loaded, 0, `Loaded ${loaded.config.name}`);
+        }
+      } catch (err) {
+        flashSaveStatus(err instanceof Error ? err.message : 'Unable to load world');
       }
     },
-    [activateWorld, screenMode]
+    [activateWorld, flashSaveStatus, screenMode]
   );
 
   const handleDeleteWorld = useCallback(
     async (id: string, source: 'local' | 'cloud') => {
-      if (source === 'cloud') {
-        await deleteCloudWorld(id);
-        setSavedCloudWorlds(await listCloudWorlds());
-      } else {
-        deleteLocalWorld(id);
-        setSavedLocalWorlds(listLocalWorlds());
+      try {
+        if (source === 'cloud') {
+          await deleteCloudWorld(id);
+          setSavedCloudWorlds(await listCloudWorlds());
+        } else {
+          deleteLocalWorld(id);
+          setSavedLocalWorlds(listLocalWorlds());
+        }
+      } catch (err) {
+        flashSaveStatus(err instanceof Error ? err.message : 'Unable to delete world');
       }
     },
-    []
+    [flashSaveStatus]
   );
 
   if (screenMode === 'title') {
@@ -310,16 +359,18 @@ function DynastiaAppInner() {
 
   if (screenMode === 'world-gen' || activeTab === 'world-gen') {
     return (
-      <WorldGenView
-        onBack={() => {
-          if (screenMode === 'world-gen') {
-            setScreenMode('title');
-          } else {
-            setActiveTab('world');
-          }
-        }}
-        onStartWorld={handleStartCustomWorld}
-      />
+      <Suspense fallback={<ViewLoadingFallback />}>
+        <WorldGenView
+          onBack={() => {
+            if (screenMode === 'world-gen') {
+              setScreenMode('title');
+            } else {
+              setActiveTab('world');
+            }
+          }}
+          onStartWorld={handleStartCustomWorld}
+        />
+      </Suspense>
     );
   }
 
@@ -354,84 +405,86 @@ function DynastiaAppInner() {
         />
       )}
 
-      {activeTab === 'kingdoms' && (
-        <KingdomDetailsView
-          key={`king_${world.id}`}
-          world={world}
-          selectedKingdomId={resolvedKingdomId}
-          onSelectKingdom={setSelectedKingdomId}
-          onUpdateWorld={setWorld}
-          onOpenCitizensForKingdom={(kId) => {
-            setCitizenKingdomFilter(kId);
-            setActiveTab('citizens');
-          }}
-        />
-      )}
+      <Suspense fallback={<ViewLoadingFallback />}>
+        {activeTab === 'kingdoms' && (
+          <KingdomDetailsView
+            key={`king_${world.id}`}
+            world={world}
+            selectedKingdomId={resolvedKingdomId}
+            onSelectKingdom={setSelectedKingdomId}
+            onUpdateWorld={setWorld}
+            onOpenCitizensForKingdom={(kId) => {
+              setCitizenKingdomFilter(kId);
+              setActiveTab('citizens');
+            }}
+          />
+        )}
 
-      {activeTab === 'citizens' && (
-        <CitizensView
-          key={`cit_${world.id}`}
-          world={world}
-          initialKingdomFilter={citizenKingdomFilter}
-          selectedCitizenId={selectedCitizenId}
-          onSelectCitizen={setSelectedCitizenId}
-        />
-      )}
+        {activeTab === 'citizens' && (
+          <CitizensView
+            key={`cit_${world.id}`}
+            world={world}
+            initialKingdomFilter={citizenKingdomFilter}
+            selectedCitizenId={selectedCitizenId}
+            onSelectCitizen={setSelectedCitizenId}
+          />
+        )}
 
-      {activeTab === 'diplomacy' && (
-        <DiplomacyView
-          key={`dip_${world.id}`}
-          world={world}
-          selectedKingdomId={resolvedKingdomId}
-          onUpdateWorld={setWorld}
-        />
-      )}
+        {activeTab === 'diplomacy' && (
+          <DiplomacyView
+            key={`dip_${world.id}`}
+            world={world}
+            selectedKingdomId={resolvedKingdomId}
+            onUpdateWorld={setWorld}
+          />
+        )}
 
-      {activeTab === 'military' && (
-        <MilitaryView key={`mil_${world.id}`} world={world} onUpdateWorld={setWorld} />
-      )}
+        {activeTab === 'military' && (
+          <MilitaryView key={`mil_${world.id}`} world={world} onUpdateWorld={setWorld} />
+        )}
 
-      {activeTab === 'technology' && (
-        <TechnologyView
-          key={`tech_${world.id}`}
-          world={world}
-          selectedKingdomId={resolvedKingdomId}
-          onSelectKingdom={setSelectedKingdomId}
-          onUpdateWorld={setWorld}
-        />
-      )}
+        {activeTab === 'technology' && (
+          <TechnologyView
+            key={`tech_${world.id}`}
+            world={world}
+            selectedKingdomId={resolvedKingdomId}
+            onSelectKingdom={setSelectedKingdomId}
+            onUpdateWorld={setWorld}
+          />
+        )}
 
-      {activeTab === 'chronicle' && <WorldChronicleView key={`chr_${world.id}`} world={world} />}
+        {activeTab === 'chronicle' && <WorldChronicleView key={`chr_${world.id}`} world={world} />}
 
-      {activeTab === 'god-mode' && (
-        <GodModeView
-          key={`god_${world.id}`}
-          world={world}
-          selectedKingdomId={resolvedKingdomId}
-          speed={speed}
-          onChangeSpeed={setSpeed}
-          onUpdateWorld={setWorld}
-        />
-      )}
+        {activeTab === 'god-mode' && (
+          <GodModeView
+            key={`god_${world.id}`}
+            world={world}
+            selectedKingdomId={resolvedKingdomId}
+            speed={speed}
+            onChangeSpeed={setSpeed}
+            onUpdateWorld={setWorld}
+          />
+        )}
 
-      {activeTab === 'ai-council' && (
-        <AICouncilView key={`ai_${world.id}`} world={world} onUpdateWorld={setWorld} />
-      )}
+        {activeTab === 'ai-council' && (
+          <AICouncilView key={`ai_${world.id}`} world={world} onUpdateWorld={setWorld} />
+        )}
 
-      {activeTab === 'settings' && (
-        <SettingsView
-          key={`set_${world.id}`}
-          world={world}
-          user={user}
-          savedLocalWorlds={savedLocalWorlds}
-          savedCloudWorlds={savedCloudWorlds}
-          onUpdateWorld={setWorld}
-          onSaveLocal={handleQuickSave}
-          onSaveCloud={handleSaveCloud}
-          onLoadWorld={handleLoadWorld}
-          onDeleteWorld={handleDeleteWorld}
-        />
-      )}
+        {activeTab === 'settings' && (
+          <SettingsView
+            key={`set_${world.id}`}
+            world={world}
+            user={user}
+            savedLocalWorlds={savedLocalWorlds}
+            savedCloudWorlds={savedCloudWorlds}
+            onUpdateWorld={setWorld}
+            onSaveLocal={handleQuickSave}
+            onSaveCloud={handleSaveCloud}
+            onLoadWorld={handleLoadWorld}
+            onDeleteWorld={handleDeleteWorld}
+          />
+        )}
+      </Suspense>
     </AppShell>
   );
 }
@@ -440,6 +493,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <DynastiaAppInner />
+      <OfflineIndicator />
     </ErrorBoundary>
   );
 }

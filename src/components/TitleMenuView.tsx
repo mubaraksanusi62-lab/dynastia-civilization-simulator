@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { SavedWorldSummary } from '../services/worldPersistence';
 import { ImperialSealSvg } from './HeraldrySvg';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TitleMenuViewProps {
   onStartDefaultWorld: () => void;
@@ -29,7 +30,7 @@ export const TitleMenuView: React.FC<TitleMenuViewProps> = ({
   }, [onStartDefaultWorld]);
 
   return (
-    <div className="min-h-screen bg-surface text-on-surface flex flex-col items-center justify-center px-4 py-10 relative overflow-hidden">
+    <div className="min-h-screen bg-surface text-on-surface flex flex-col items-center justify-center px-4 py-8 pt-safe pb-safe relative overflow-hidden">
       {/* Subtle Cartographic Meridian Backdrop */}
       <svg
         viewBox="0 0 800 500"
@@ -42,7 +43,7 @@ export const TitleMenuView: React.FC<TitleMenuViewProps> = ({
         <line x1="400" y1="0" x2="400" y2="500" stroke="#2C323E" strokeWidth="1" />
       </svg>
 
-      <div className="relative z-10 w-full max-w-xl bg-surface-container border border-outline-variant rounded-lg p-6 sm:p-10 flex flex-col items-center text-center gap-6">
+      <div className="relative z-10 w-full max-w-xl bg-surface-container border border-outline-variant rounded-lg p-5 sm:p-10 flex flex-col items-center text-center gap-5 sm:gap-6">
         <ImperialSealSvg className="w-16 h-16" />
 
         <div className="flex flex-col gap-2">
@@ -78,6 +79,8 @@ export const TitleMenuView: React.FC<TitleMenuViewProps> = ({
             <span>Create New World</span>
           </button>
         </div>
+
+        <PWAInstallButton variant="primary" className="w-full sm:w-auto" />
 
         {savedWorlds.length > 0 && (
           <div className="w-full pt-4 border-t border-outline-variant flex flex-col gap-2 text-left">

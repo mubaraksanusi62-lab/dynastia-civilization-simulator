@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { WorldState } from '../engine/types';
 import { ImperialSealSvg } from './HeraldrySvg';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export type NavTab =
   | 'world'
@@ -118,6 +119,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         </div>
 
         <div className="p-4 border-t border-outline-variant flex flex-col gap-2">
+          <PWAInstallButton variant="sidebar" />
           <button
             type="button"
             onClick={() => onSelectTab('settings')}
@@ -136,9 +138,9 @@ export const AppShell: React.FC<AppShellProps> = ({
       </aside>
 
       {/* Main Workspace */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen pb-16 lg:pb-0">
+      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen pb-20 lg:pb-0">
         {/* Compact Simulation Top Bar */}
-        <header className="sticky top-0 z-30 bg-surface-container-low border-b border-outline-variant px-3 sm:px-4 py-2">
+        <header className="sticky top-0 z-30 bg-surface-container-low border-b border-outline-variant px-3 sm:px-4 py-2 pt-safe">
           <div className="flex flex-wrap items-center justify-between gap-2">
             {/* World Telemetry */}
             <div className="flex flex-wrap items-center gap-3 sm:gap-4">
@@ -237,16 +239,18 @@ export const AppShell: React.FC<AppShellProps> = ({
                 ))}
               </div>
 
+              <PWAInstallButton variant="compact" className="lg:hidden" />
+
               <button
                 type="button"
                 onClick={onQuickSave}
                 aria-label="Save world"
-                className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-surface-container-high border border-outline-variant hover:border-primary text-on-surface font-label text-xs font-semibold whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded bg-surface-container-high border border-outline-variant hover:border-primary text-on-surface font-label text-xs font-semibold whitespace-nowrap"
               >
                 <span className="material-symbols-outlined text-sm" aria-hidden="true">
                   save
                 </span>
-                <span>Save</span>
+                <span className="hidden sm:inline">Save</span>
               </button>
 
               <button
@@ -303,7 +307,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile Navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-surface-container-low border-t border-outline-variant grid grid-cols-5"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-surface-container-low/95 backdrop-blur-sm border-t border-outline-variant grid grid-cols-5 pb-safe"
       >
         {(
           [
