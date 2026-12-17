@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ensureDiplomaticMemoryEntry, recordTreatySignedMemory } from '../engine/memory';
 import { getRelation } from '../engine/simulation';
 import { TreatyType, WorldState } from '../engine/types';
 import { KingdomCrestSvg } from './HeraldrySvg';
@@ -75,6 +76,18 @@ export const DiplomacyView: React.FC<DiplomacyViewProps> = ({
       rel.summary = `Diplomatic summit ratified ${summitTreaty.replace('_', ' ')} until ${rel.expiresYear} A.F.`;
     }
 
+    const nextPartner = next.kingdoms.find((k) => k.id === partner.id);
+    const nextFocus = next.kingdoms.find((k) => k.id === focusKingdom.id);
+    if (nextFocus && nextPartner) {
+      recordTreatySignedMemory({
+        worldYear: next.year,
+        eventKey: `summit_${nextFocus.id}_${nextPartner.id}_${next.year}_${summitTreaty}`,
+        actor: nextFocus,
+        partner: nextPartner,
+        treatyType: summitTreaty,
+      });
+    }
+
     next.chronicle.unshift({
       id: `evt_dip_${next.year}_${Date.now()}`,
       year: next.year,
@@ -109,6 +122,13 @@ export const DiplomacyView: React.FC<DiplomacyViewProps> = ({
       rel.score = Math.min(100, rel.score + 22);
       rel.summary = `${prop.proposedTreaty.replace('_', ' ')} ratified until ${rel.expiresYear} A.F.`;
       if (fromK && toK) {
+        recordTreatySignedMemory({
+          worldYear: next.year,
+          eventKey: `prop_${prop.id}_${next.year}`,
+          actor: fromK,
+          partner: toK,
+          treatyType: prop.proposedTreaty,
+        });
         next.chronicle.unshift({
           id: `evt_ratify_${next.year}_${Date.now()}`,
           year: next.year,
@@ -122,6 +142,13 @@ export const DiplomacyView: React.FC<DiplomacyViewProps> = ({
       }
     } else if (!accept && rel) {
       rel.score = Math.max(-100, rel.score - 10);
+      if (fromK && toK) {
+        const entry = ensureDiplomaticMemoryEntry(fromK, toK, next.year, rel.score);
+        entry.trust = Math.max(0, entry.trust - 6);
+        entry.resentment = Math.min(100, entry.resentment + 8);
+        entry.lastUpdatedYear = next.year;
+        entry.lastShiftNote = `${toK.name} spurned treaty dispatch (${prop.proposedTreaty}).`;
+      }
     }
 
     onUpdateWorld(next);

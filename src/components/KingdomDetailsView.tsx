@@ -10,6 +10,7 @@ interface KingdomDetailsViewProps {
   onSelectKingdom: (id: string) => void;
   onUpdateWorld: (next: WorldState) => void;
   onOpenCitizensForKingdom: (kingdomId: string) => void;
+  onOpenMemoryForKingdom?: (kingdomId: string) => void;
 }
 
 const INFRA_KEYS: InfrastructureType[] = [
@@ -41,6 +42,7 @@ export const KingdomDetailsView: React.FC<KingdomDetailsViewProps> = ({
   onSelectKingdom,
   onUpdateWorld,
   onOpenCitizensForKingdom,
+  onOpenMemoryForKingdom,
 }) => {
   const activeKingdoms = world.kingdoms.filter((k) => k.status !== 'collapsed');
   const kingdom: Kingdom | undefined =
@@ -177,6 +179,18 @@ export const KingdomDetailsView: React.FC<KingdomDetailsViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {onOpenMemoryForKingdom && (
+            <button
+              type="button"
+              onClick={() => onOpenMemoryForKingdom(kingdom.id)}
+              className="px-3.5 py-2 rounded bg-primary-container border border-primary/40 hover:bg-primary hover:text-on-primary text-xs font-label font-semibold text-on-primary-container flex items-center gap-1.5 transition-colors"
+            >
+              <span className="material-symbols-outlined text-base" aria-hidden="true">
+                menu_book
+              </span>
+              Historical Memory
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onOpenCitizensForKingdom(kingdom.id)}

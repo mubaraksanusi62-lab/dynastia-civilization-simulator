@@ -1,3 +1,22 @@
+import {
+  applyYearlyMemoryDecay,
+  ensureDiplomaticMemoryEntry,
+  ensureKingdomMemory,
+  interpretMemoryForPersonality,
+  markCollapsedCounterpartsInWorld,
+  recordAnnexationMemory,
+  recordDiplomaticIncidentMemory,
+  recordDiscoveryOrBlessingMemory,
+  recordDisasterOrTraumaMemory,
+  recordKingdomCollapseMemory,
+  recordRebellionOrSecessionMemory,
+  recordSuccessionMemory,
+  recordTreatySignedMemory,
+  recordWarConclusionMemory,
+  recordWarDeclaredMemory,
+  retrieveStrategicMemories,
+  syncWorldMemoriesBaseline,
+} from './memory';
 import { SeededRNG } from './rng';
 import { DISCIPLINE_TOPICS, getAgeInfo, INFRASTRUCTURE_INFO } from './tech';
 import {
@@ -220,6 +239,7 @@ function createWarBetween(
   world.wars.push(war);
 
   const rel = getRelation(world, attacker.id, defender.id);
+  const previousTreaty = rel?.treaty ?? 'neutral';
   if (rel) {
     rel.score = Math.max(-100, rel.score - 45);
     rel.treaty = 'rivalry';
@@ -229,6 +249,19 @@ function createWarBetween(
 
   attacker.status = 'at_war';
   defender.status = 'at_war';
+
+  recordWarDeclaredMemory({
+    worldYear: world.year,
+    warId: war.id,
+    warName: war.name,
+    attacker,
+    defender,
+    previousTreaty,
+    casusBelli,
+    siegeLocation: borderTarget.settlementName,
+    attackerPower: getTotalMilitaryPower(attacker),
+    defenderPower: getTotalMilitaryPower(defender),
+  });
 
   addChronicle(world, {
     year: world.year,
@@ -253,6 +286,7 @@ function concludeWar(world: WorldState, war: War, winnerId: string | null, reaso
   if (!attacker || !defender) return;
 
   let treatySite = lastSiegeLoc;
+  let reparationsPaid = 0;
 
   if (winnerId === attacker.id) {
     const defTerrs = getKingdomTerritories(world, defender.id);
@@ -263,21 +297,51 @@ function concludeWar(world: WorldState, war: War, winnerId: string | null, reaso
       seized.isCapital = false;
       treatySite = seized.settlementName;
       war.outcomeSummary = `${attacker.name} annexed ${seized.settlementName} and claimed war reparations.`;
+      recordAnnexationMemory({
+        worldYear: world.year,
+        eventKey: `war_concl_${war.id}_${seized.id}`,
+        victor: attacker,
+        loser: defender,
+        provinceName: seized.settlementName,
+      });
     } else {
       war.outcomeSummary = `${attacker.name} prevailed in ${war.name}.`;
     }
     const rep = Math.min(defender.treasury, 450);
+    reparationsPaid = rep;
     defender.treasury -= rep;
     attacker.treasury += rep;
     attacker.influence = Math.min(100, attacker.influence + 6);
   } else if (winnerId === defender.id) {
     const rep = Math.min(attacker.treasury, 400);
+    reparationsPaid = rep;
     attacker.treasury -= rep;
     defender.treasury += rep;
     defender.influence = Math.min(100, defender.influence + 5);
     war.outcomeSummary = `${defender.name} repelled the invasion and secured ${rep} gold in indemnities.`;
   } else {
     war.outcomeSummary = `White peace signed (${reason}).`;
+  }
+
+  recordWarConclusionMemory({
+    worldYear: world.year,
+    warId: war.id,
+    warName: war.name,
+    attacker,
+    defender,
+    winnerId,
+    reparationsPaid,
+    reason,
+  });
+
+  if (getKingdomTerritories(world, defender.id).length === 0) {
+    defender.status = 'collapsed';
+    recordKingdomCollapseMemory({
+      worldYear: world.year,
+      collapsed: defender,
+      conqueror: winnerId === attacker.id ? attacker : undefined,
+      reason,
+    });
   }
 
   syncKingdomCapitals(world);
@@ -306,6 +370,7 @@ function concludeWar(world: WorldState, war: War, winnerId: string | null, reaso
   });
 
   updateKingdomStatusFromWars(world);
+  markCollapsedCounterpartsInWorld(world);
 }
 
 function splitKingdomIndependence(world: WorldState, parent: Kingdom, rng: SeededRNG): Kingdom | null {
@@ -449,6 +514,14 @@ function splitKingdomIndependence(world: WorldState, parent: Kingdom, rng: Seede
 
   world.kingdoms.push(rebelKingdom);
   syncKingdomCapitals(world);
+  syncWorldMemoriesBaseline(world);
+  recordRebellionOrSecessionMemory({
+    worldYear: world.year,
+    eventKey: `indep_${newId}`,
+    parent,
+    rebel: rebelKingdom,
+    location: breakaway.settlementName,
+  });
 
   addChronicle(world, {
     year: world.year,
@@ -485,6 +558,7 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
   world.tickCount += 1;
 
   syncKingdomCapitals(world);
+  syncWorldMemoriesBaseline(world);
 
   // 1. Update each active kingdom's economy, population, research, and stability
   for (const k of world.kingdoms) {
@@ -495,6 +569,11 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
     const owned = getKingdomTerritories(world, k.id);
     if (owned.length === 0) {
       k.status = 'collapsed';
+      recordKingdomCollapseMemory({
+        worldYear: world.year,
+        collapsed: k,
+        reason: 'Territorial dissolution',
+      });
       addChronicle(world, {
         year: world.year,
         type: 'collapse',
@@ -506,6 +585,8 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
       });
       continue;
     }
+
+    applyYearlyMemoryDecay(k, world.year);
 
     const ageInfo = getAgeInfo(k.techLevel);
     const blessed = k.blessedUntilYear >= world.year;
@@ -635,6 +716,15 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
         const disc = rng.pick<TechDiscipline>(['agriculture', 'engineering', 'medicine', 'military', 'science']);
         k.disciplines[disc] = Math.min(9, k.disciplines[disc] + 1);
         k.activeResearch = rng.pick(DISCIPLINE_TOPICS[disc]);
+        recordDiscoveryOrBlessingMemory({
+          worldYear: world.year,
+          eventKey: `tech_${k.id}_${k.techLevel}`,
+          kingdom: k,
+          title: `Entered ${newAge.name}`,
+          summary: `Scholars in ${k.capitalName} achieved a breakthrough in ${disc}, ushering in ${newAge.eraLabel}.`,
+          location: k.capitalName,
+          tradition: `Academy of ${k.capitalName}`,
+        });
         addChronicle(world, {
           year: world.year,
           type: 'discovery',
@@ -662,6 +752,11 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
       k.ruler.personality = rng.pick<PersonalityType>([
         'diplomatic', 'militaristic', 'expansionist', 'economic', 'defensive', 'cautious', 'ambitious',
       ]);
+      recordSuccessionMemory({
+        worldYear: world.year,
+        kingdom: k,
+        previousRulerName: oldName,
+      });
       addChronicle(world, {
         year: world.year,
         type: 'succession',
@@ -775,6 +870,14 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
         defTerr.isCapital = false;
         war.attackerScore = Math.min(100, war.attackerScore + 25);
 
+        recordAnnexationMemory({
+          worldYear: world.year,
+          eventKey: `siege_${war.id}_${defTerr.id}_${world.year}`,
+          victor: atk,
+          loser: def,
+          provinceName: conqueredName,
+        });
+
         syncKingdomCapitals(world);
 
         addChronicle(world, {
@@ -849,6 +952,16 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
       if (evKind === 'drought') {
         target.food = Math.max(0, Math.round(target.food * 0.55));
         target.happiness = Math.max(15, target.happiness - 10);
+        recordDisasterOrTraumaMemory({
+          worldYear: world.year,
+          eventKey: `nat_drought_${target.id}_${world.year}`,
+          kingdom: target,
+          title: `Great Drought of ${world.year}`,
+          summary: `Scorched harvests around ${regionalSite} depleted granaries across ${target.name}.`,
+          location: regionalSite,
+          traumaDelta: 9,
+          traditionUnlocked: 'Granary Rationing Guilds',
+        });
         addChronicle(world, {
           year: world.year,
           type: 'disaster',
@@ -863,6 +976,18 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
         const loss = mitigated ? 0.03 : 0.07;
         target.population = Math.max(15_000, Math.round(target.population * (1 - loss)));
         target.stability = Math.max(10, target.stability - (mitigated ? 4 : 11));
+        recordDisasterOrTraumaMemory({
+          worldYear: world.year,
+          eventKey: `nat_plague_${target.id}_${world.year}`,
+          kingdom: target,
+          title: `Fever Plague of ${world.year}`,
+          summary: mitigated
+            ? `Hospitals and civic quarantine contained pestilence in ${capSite}.`
+            : `Virulent fever swept through ${capSite}, scarring the realm.`,
+          location: capSite,
+          traumaDelta: mitigated ? 6 : 14,
+          traditionUnlocked: mitigated ? 'Civic Quarantine Orders' : undefined,
+        });
         addChronicle(world, {
           year: world.year,
           type: 'disaster',
@@ -877,6 +1002,15 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
       } else if (evKind === 'mineral_discovery') {
         target.resources.gold += 140;
         target.treasury += 550;
+        recordDiscoveryOrBlessingMemory({
+          worldYear: world.year,
+          eventKey: `nat_gold_${target.id}_${world.year}`,
+          kingdom: target,
+          title: `Gold Rush of ${regionalSite}`,
+          summary: `Prospector guilds uncovered rich ore seams near ${regionalSite}.`,
+          location: regionalSite,
+          tradition: `Miners Guild of ${regionalSite}`,
+        });
         addChronicle(world, {
           year: world.year,
           type: 'discovery',
@@ -889,6 +1023,15 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
       } else if (evKind === 'flood') {
         target.food = Math.max(0, target.food - 250);
         target.treasury = Math.max(0, target.treasury - 180);
+        recordDisasterOrTraumaMemory({
+          worldYear: world.year,
+          eventKey: `nat_flood_${target.id}_${world.year}`,
+          kingdom: target,
+          title: `Flooding of ${regionalSite}`,
+          summary: `Spring deluges washed out bridges and lowlands near ${regionalSite}.`,
+          location: regionalSite,
+          traumaDelta: 7,
+        });
         addChronicle(world, {
           year: world.year,
           type: 'disaster',
@@ -900,6 +1043,12 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
         });
       } else {
         target.stability = Math.max(10, target.stability - 12);
+        recordRebellionOrSecessionMemory({
+          worldYear: world.year,
+          eventKey: `nat_crisis_${target.id}_${world.year}`,
+          parent: target,
+          location: capSite,
+        });
         addChronicle(world, {
           year: world.year,
           type: 'rebellion',
@@ -914,6 +1063,7 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
   }
 
   updateKingdomStatusFromWars(world);
+  markCollapsedCounterpartsInWorld(world);
   world.rngState = rng.getState();
   world.updatedAt = new Date().toISOString();
   return world;
@@ -990,6 +1140,8 @@ export function generateFallbackDecision(world: WorldState, kingdomId: string): 
   }
 
   const rng = new SeededRNG(`${world.config.seed}_${world.year}_${k.id}`);
+  const mem = ensureKingdomMemory(k, world.year);
+  const lens = interpretMemoryForPersonality(k);
   const activeWar = world.wars.find(
     (w) => w.status === 'active' && (w.attackerId === k.id || w.defenderId === k.id)
   );
@@ -1015,15 +1167,19 @@ export function generateFallbackDecision(world: WorldState, kingdomId: string): 
     };
   }
 
-  // 2. Wartime logic
+  // 2. Wartime logic (influenced by trauma, personality caution, and war history)
   if (activeWar) {
     const isAtk = activeWar.attackerId === k.id;
     const losingBadly = (isAtk && activeWar.attackerScore < -35) || (!isAtk && activeWar.attackerScore > 40);
-    if (losingBadly && (k.ruler.personality === 'cautious' || k.ruler.personality === 'diplomatic' || k.treasury < 300)) {
+    const warDuration = world.year - activeWar.startYear;
+    const traumaWeariness = mem.cultural.trauma >= 55 && warDuration >= 3 && lens.caution >= 0.5 && rng.chance(0.45);
+    if ((losingBadly && (lens.caution >= 0.5 || k.treasury < 300)) || traumaWeariness) {
       return {
         action: 'offer_peace',
         targetKingdomId: isAtk ? activeWar.defenderId : activeWar.attackerId,
-        reasoning: 'War attrition outweighs territorial gains; seeking honorable terms.',
+        reasoning: traumaWeariness
+          ? 'National war-weariness and past losses counsel an honorable settlement.'
+          : 'War attrition outweighs territorial gains; seeking honorable terms.',
         edictTitle: 'Dispatch Peace Envoys',
       };
     }
@@ -1037,36 +1193,102 @@ export function generateFallbackDecision(world: WorldState, kingdomId: string): 
     }
   }
 
-  // 3. Personality-driven strategy (strictly pre-validated so campaigns become real wars)
+  // 3. Memory-aware Diplomacy, Revenge, Deterrence, and Reconciliation
   const p = k.ruler.personality;
-  if ((p === 'militaristic' || p === 'expansionist' || p === 'ambitious' || p === 'opportunistic') && !activeWar && neighbors.length > 0) {
-    const myPower = getTotalMilitaryPower(k);
-    const rival = neighbors.find((n) => {
-      const check = canDeclareWar(world, k, n);
-      return check.allowed && myPower >= getTotalMilitaryPower(n) * 0.85;
-    });
-    if (rival && k.treasury >= 380 && k.stability >= 50 && rng.chance(0.58)) {
-      return {
-        action: 'declare_war',
-        targetKingdomId: rival.id,
-        reasoning: `${rival.name} exposes a vulnerable border; striking now advances our territorial ambitions.`,
-        edictTitle: `Campaign Against ${rival.adjective} Marches`,
-      };
-    }
-  }
+  const myPower = getTotalMilitaryPower(k);
 
-  if ((p === 'diplomatic' || p === 'economic') && neighbors.length > 0) {
-    const partner = neighbors.find((n) => {
+  if (neighbors.length > 0 && !activeWar) {
+    const scoredNeighbors = neighbors.map((n) => {
       const rel = getRelation(world, k.id, n.id);
-      return rel && rel.treaty === 'neutral' && rel.score > -20;
+      const entry = ensureDiplomaticMemoryEntry(k, n, world.year, rel?.score ?? 0);
+      const theirPower = getTotalMilitaryPower(n);
+      const revengeDrive =
+        entry.resentment * lens.vengefulness * 1.1 +
+        entry.rivalry * 0.55 +
+        Math.max(0, entry.debtBalance) * 0.35 -
+        entry.trust * 0.65 -
+        entry.fear * (0.65 * lens.caution);
+      const friendshipDrive =
+        entry.trust * 0.9 +
+        entry.respect * 0.35 -
+        entry.resentment * (0.95 - lens.forgiveness * 0.55);
+      return { n, rel, entry, theirPower, revengeDrive, friendshipDrive };
     });
-    if (partner && rng.chance(0.6)) {
-      return {
-        action: p === 'diplomatic' ? 'negotiate_alliance' : 'establish_trade',
-        targetKingdomId: partner.id,
-        reasoning: `Securing mutual prosperity with ${partner.name} strengthens our treasury and borders.`,
-        edictTitle: p === 'diplomatic' ? `Envoy to ${partner.capitalName}` : `Trade Charter with ${partner.name}`,
-      };
+
+    // Deterrence if a feared neighbor looms
+    const fearedThreat = scoredNeighbors.find(
+      (item) => item.entry.fear >= 62 && item.theirPower > myPower * 1.05
+    );
+    if (fearedThreat && lens.caution >= 0.45 && rng.chance(0.5)) {
+      if (k.techLevel >= INFRASTRUCTURE_INFO.fortifications.minAge && k.treasury >= INFRASTRUCTURE_INFO.fortifications.goldCost) {
+        return {
+          action: 'construct_building',
+          buildingType: 'fortifications',
+          reasoning: `Past defeats against ${fearedThreat.n.name} compel stronger frontier bastions.`,
+          edictTitle: `Fortify ${fearedThreat.n.adjective} Frontier`,
+        };
+      }
+      if (k.treasury >= 320 && getCurrentMilitaryPersonnel(k) + 1200 <= getMaxMilitaryManpower(k)) {
+        return {
+          action: 'recruit_troops',
+          reasoning: `Remembering the threat posed by ${fearedThreat.n.name}, raising garrison levies.`,
+          edictTitle: 'Defensive Frontier Levy',
+        };
+      }
+    }
+
+    // Revenge / opportunistic expansion (modulated by personality & non-deterministic roll)
+    const warCandidates = scoredNeighbors
+      .filter((item) => {
+        const check = canDeclareWar(world, k, item.n);
+        if (!check.allowed) return false;
+        const boldEnough = myPower >= item.theirPower * (item.entry.resentment >= 65 ? 0.78 : 0.9);
+        const notTooFeared = item.entry.fear < 72 || k.ruler.riskTolerance > 72;
+        return boldEnough && notTooFeared;
+      })
+      .sort((a, b) => b.revengeDrive - a.revengeDrive);
+
+    const topRival = warCandidates[0];
+    if (topRival && k.treasury >= 380 && k.stability >= 50) {
+      const aggressiveTemperament = p === 'militaristic' || p === 'expansionist' || p === 'ambitious' || p === 'opportunistic';
+      const deepGrudgeWar = topRival.entry.resentment >= 68 && lens.vengefulness >= 0.55;
+      const warChance = deepGrudgeWar ? 0.62 : aggressiveTemperament ? 0.54 : 0;
+      if (warChance > 0 && rng.chance(warChance)) {
+        const grievanceReason = topRival.entry.grievances[0];
+        return {
+          action: 'declare_war',
+          targetKingdomId: topRival.n.id,
+          reasoning: grievanceReason
+            ? `Settling old grievances (${grievanceReason}) against ${topRival.n.name}.`
+            : `${topRival.n.name} exposes a vulnerable border; striking now advances our ambitions.`,
+          edictTitle: `Campaign Against ${topRival.n.adjective} Marches`,
+        };
+      }
+    }
+
+    // Forgiveness / Alliance Preservation / Reconciliation
+    const dipCandidates = scoredNeighbors
+      .filter((item) => item.rel && item.rel.treaty === 'neutral' && item.rel.score > -40)
+      .sort((a, b) => b.friendshipDrive - a.friendshipDrive);
+    const dipPartner = dipCandidates[0];
+    if (dipPartner && (lens.forgiveness >= 0.5 || p === 'diplomatic' || p === 'economic')) {
+      const wasOldEnemy = dipPartner.entry.resentment >= 30 || dipPartner.entry.warsFought > 0;
+      const reconcileChance = wasOldEnemy ? (lens.forgiveness >= 0.68 && dipPartner.entry.resentment < 75 ? 0.48 : 0.15) : 0.58;
+      if (rng.chance(reconcileChance)) {
+        const wantAlliance = p === 'diplomatic' || dipPartner.entry.trust >= 58;
+        return {
+          action: wantAlliance ? 'negotiate_alliance' : 'establish_trade',
+          targetKingdomId: dipPartner.n.id,
+          reasoning: wasOldEnemy
+            ? `Setting aside past feuds with ${dipPartner.n.name} to forge pragmatic peace and trade.`
+            : `Deepening historic trust with ${dipPartner.n.name} strengthens our shared borders.`,
+          edictTitle: wasOldEnemy
+            ? `Reconciliation Envoy to ${dipPartner.n.capitalName}`
+            : wantAlliance
+            ? `Envoy to ${dipPartner.n.capitalName}`
+            : `Trade Charter with ${dipPartner.n.name}`,
+        };
+      }
     }
   }
 
@@ -1187,6 +1409,13 @@ export function validateAndExecuteAIDecision(
           rel.expiresYear = world.year + 15;
           rel.score = Math.min(100, rel.score + 18);
           rel.summary = `${treaty === 'alliance' ? 'Mutual defense pact' : 'Trade charter'} active until ${rel.expiresYear} A.F.`;
+          recordTreatySignedMemory({
+            worldYear: world.year,
+            eventKey: `ai_${k.id}_${target.id}_${world.year}_${treaty}`,
+            actor: k,
+            partner: target,
+            treatyType: treaty,
+          });
           addChronicle(world, {
             year: world.year,
             type: 'treaty',
@@ -1256,6 +1485,14 @@ export function validateAndExecuteAIDecision(
           rel.score = Math.max(-100, rel.score - 22);
           rel.treaty = 'rivalry';
         }
+        recordDiplomaticIncidentMemory({
+          worldYear: world.year,
+          eventKey: `ult_${k.id}_${target.id}_${world.year}`,
+          actor: k,
+          other: target,
+          title: `Territorial Ultimatum to ${target.name}`,
+          summary: `${k.name} pressed frontier demands against ${target.name}, provoking rivalry.`,
+        });
         return {
           ok: true,
           note: `Issued territorial ultimatum to ${target.name}; rivalry declared.`,
@@ -1394,6 +1631,15 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       target.stability = Math.min(100, target.stability + 20);
       target.happiness = Math.min(100, target.happiness + 20);
       target.food += 800;
+      recordDiscoveryOrBlessingMemory({
+        worldYear: world.year,
+        eventKey: `god_bless_${target.id}_${world.year}`,
+        kingdom: target,
+        title: `Golden Harvest of ${world.year}`,
+        summary: `Bountiful harvests and civic harmony united ${target.capitalName}.`,
+        location: target.capitalName,
+        tradition: `Festival of ${target.capitalName}`,
+      });
       addChronicle(world, {
         year: world.year,
         type: 'god_mode',
@@ -1412,6 +1658,15 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       target.stability = Math.max(5, target.stability - 24);
       target.happiness = Math.max(5, target.happiness - 22);
       target.ruler.legitimacy = Math.max(10, target.ruler.legitimacy - 25);
+      recordDisasterOrTraumaMemory({
+        worldYear: world.year,
+        eventKey: `god_curse_${target.id}_${world.year}`,
+        kingdom: target,
+        title: `Year of Ash & Blight (${world.year})`,
+        summary: `Blight and ominous portents shook faith across ${target.name}.`,
+        location: target.capitalName,
+        traumaDelta: 12,
+      });
       addChronicle(world, {
         year: world.year,
         type: 'god_mode',
@@ -1482,6 +1737,15 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       for (const t of getKingdomTerritories(world, target.id)) {
         t.population = Math.max(4_000, Math.round(t.population * 0.94));
       }
+      recordDisasterOrTraumaMemory({
+        worldYear: world.year,
+        eventKey: `god_dis_${kind}_${target.id}_${world.year}`,
+        kingdom: target,
+        title: `Cataclysmic ${kind.charAt(0).toUpperCase() + kind.slice(1)}`,
+        summary: `A devastating ${kind} struck ${target.capitalName}, scarring national memory.`,
+        location: target.capitalName,
+        traumaDelta: 15,
+      });
       addChronicle(world, {
         year: world.year,
         type: 'disaster',
@@ -1565,6 +1829,14 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
         rel.expiresYear = null;
         rel.summary = `Deep diplomatic rupture following the ${world.year} envoy incident.`;
       }
+      recordDiplomaticIncidentMemory({
+        worldYear: world.year,
+        eventKey: `god_inc_${target.id}_${other.id}_${world.year}`,
+        actor: target,
+        other,
+        title: `Intercepted Envoy Crisis`,
+        summary: `Compromised dispatches poisoned trust between ${target.name} and ${other.name}.`,
+      });
       addChronicle(world, {
         year: world.year,
         type: 'god_mode',
@@ -1584,6 +1856,12 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       if (owned.length >= 2) {
         splitKingdomIndependence(world, target, rng);
       } else {
+        recordRebellionOrSecessionMemory({
+          worldYear: world.year,
+          eventKey: `god_reb_${target.id}_${world.year}`,
+          parent: target,
+          location: target.capitalName,
+        });
         addChronicle(world, {
           year: world.year,
           type: 'rebellion',
@@ -1662,6 +1940,22 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       target.population += terr.population;
       if (prevOwner) {
         prevOwner.population = Math.max(15_000, prevOwner.population - terr.population);
+        recordAnnexationMemory({
+          worldYear: world.year,
+          eventKey: `god_tr_${terr.id}_${world.year}`,
+          victor: target,
+          loser: prevOwner,
+          provinceName: terr.settlementName,
+        });
+        if (getKingdomTerritories(world, prevOwner.id).length === 0) {
+          prevOwner.status = 'collapsed';
+          recordKingdomCollapseMemory({
+            worldYear: world.year,
+            collapsed: prevOwner,
+            conqueror: target,
+            reason: 'Territorial annexation',
+          });
+        }
       }
       syncKingdomCapitals(world);
       addChronicle(world, {
@@ -1778,6 +2072,7 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       }
       world.kingdoms.push(newKingdom);
       syncKingdomCapitals(world);
+      syncWorldMemoriesBaseline(world);
       addChronicle(world, {
         year: world.year,
         type: 'founding',
@@ -1803,6 +2098,11 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
         t.occupierId = null;
         t.isCapital = false;
       }
+      recordKingdomCollapseMemory({
+        worldYear: world.year,
+        collapsed: target,
+        reason: 'Cataclysmic shattering',
+      });
       addChronicle(world, {
         year: world.year,
         type: 'collapse',
@@ -1817,6 +2117,7 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
   }
 
   updateKingdomStatusFromWars(world);
+  markCollapsedCounterpartsInWorld(world);
   world.updatedAt = new Date().toISOString();
   return world;
 }
@@ -1853,8 +2154,10 @@ export function buildScopedKingdomPromptContext(world: WorldState, kingdomId: st
 
   const recentEvents = world.chronicle
     .filter((e) => e.kingdomIds.includes(k.id))
-    .slice(0, 5)
+    .slice(0, 3)
     .map((e) => `Year ${e.year}: ${e.title} — ${e.consequence}`);
+
+  const strategicRecall = retrieveStrategicMemories(world, k.id, neighborIds, 6);
 
   return {
     year: world.year,
@@ -1883,6 +2186,7 @@ export function buildScopedKingdomPromptContext(world: WorldState, kingdomId: st
     },
     knownNeighbors,
     activeWars,
+    strategicRecall,
     recentEvents,
   };
 }

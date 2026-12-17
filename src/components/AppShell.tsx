@@ -11,6 +11,7 @@ export type NavTab =
   | 'military'
   | 'technology'
   | 'chronicle'
+  | 'memory'
   | 'god-mode'
   | 'ai-council'
   | 'settings'
@@ -38,6 +39,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: string; gold?: boolean
   { id: 'military', label: 'Military', icon: 'swords' },
   { id: 'technology', label: 'Technology', icon: 'science' },
   { id: 'chronicle', label: 'World Chronicle', icon: 'history_edu' },
+  { id: 'memory', label: 'Historical Memory', icon: 'menu_book' },
   { id: 'god-mode', label: 'God Mode', icon: 'auto_fix_high', gold: true },
   { id: 'ai-council', label: 'AI Council', icon: 'psychology' },
 ];
@@ -269,11 +271,12 @@ export const AppShell: React.FC<AppShellProps> = ({
 
           {/* Mobile Secondary Screens Drawer */}
           {mobileMenuOpen && (
-            <div className="lg:hidden mt-2 pt-2 border-t border-outline-variant grid grid-cols-3 gap-1.5">
+            <div className="lg:hidden mt-2 pt-2 border-t border-outline-variant grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {(
                 [
                   { id: 'kingdoms', label: 'Kingdoms', icon: 'fort' },
                   { id: 'citizens', label: 'Citizens', icon: 'person' },
+                  { id: 'memory', label: 'Historical Memory', icon: 'menu_book' },
                   { id: 'technology', label: 'Tech', icon: 'science' },
                   { id: 'ai-council', label: 'AI Council', icon: 'psychology' },
                   { id: 'settings', label: 'Settings', icon: 'tune' },

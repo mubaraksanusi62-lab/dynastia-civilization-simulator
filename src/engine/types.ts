@@ -137,6 +137,97 @@ export interface KingdomAIConfig {
   lastError?: string;
 }
 
+export type MemoryLayer = 'national' | 'diplomatic' | 'dynastic' | 'cultural';
+
+export type MemoryCategory =
+  | 'founding'
+  | 'war_victory'
+  | 'war_defeat'
+  | 'betrayal'
+  | 'treaty'
+  | 'annexation'
+  | 'disaster'
+  | 'rebellion'
+  | 'succession'
+  | 'collapse'
+  | 'discovery';
+
+export type MemoryTone =
+  | 'pride'
+  | 'grief'
+  | 'betrayal'
+  | 'respect'
+  | 'fear'
+  | 'reconciliation'
+  | 'resolve';
+
+export interface HistoricalMemoryRecord {
+  id: string;
+  eventKey: string;
+  year: number;
+  layer: MemoryLayer;
+  category: MemoryCategory;
+  title: string;
+  summary: string;
+  counterpartKingdomId?: string;
+  counterpartName?: string;
+  location?: string;
+  rulerName?: string;
+  importance: number; // 0..100 (decays gently with milestone floor)
+  baseImportance: number; // 10..100
+  emotionalTone: MemoryTone;
+}
+
+export interface DiplomaticMemorySnapshot {
+  year: number;
+  trust: number;
+  resentment: number;
+  fear: number;
+  respect: number;
+  note: string;
+}
+
+export interface DiplomaticMemoryEntry {
+  targetKingdomId: string;
+  targetName: string;
+  targetCollapsed?: boolean;
+  trust: number; // 0..100
+  resentment: number; // 0..100
+  fear: number; // 0..100
+  respect: number; // 0..100
+  rivalry: number; // 0..100
+  grievances: string[];
+  debts: string[];
+  debtBalance: number; // -100..100 (+ counterpart owes us, - we owe counterpart)
+  warsFought: number;
+  treatiesBroken: number;
+  lastUpdatedYear: number;
+  trend: 'improving' | 'deteriorating' | 'volatile' | 'dormant';
+  lastShiftNote?: string;
+  historySnapshots: DiplomaticMemorySnapshot[];
+}
+
+export interface CulturalMemoryProfile {
+  pride: number; // 0..100
+  trauma: number; // 0..100
+  nationalResentment: number; // 0..100
+  traditions: string[];
+  sacredGrievances: string[];
+  inheritedFromKingdoms: Array<{ id: string; name: string; year: number; note: string }>;
+  collapsedIdentityPreserved?: boolean;
+  collapsedYear?: number;
+  finalDispositionNote?: string;
+}
+
+export interface KingdomMemoryState {
+  memories: HistoricalMemoryRecord[];
+  diplomaticMemory: Record<string, DiplomaticMemoryEntry>;
+  cultural: CulturalMemoryProfile;
+  dynasticSuccessionCount: number;
+  processedEventKeys: string[];
+  lastDecayYear: number;
+}
+
 export interface Kingdom {
   id: string;
   name: string;
@@ -177,6 +268,7 @@ export interface Kingdom {
   corruption: number; // 0..100
   influence: number; // 0..100
   aiConfig: KingdomAIConfig;
+  memory?: KingdomMemoryState;
   blessedUntilYear: number;
   cursedUntilYear: number;
   lastPopGrowthPct: number;

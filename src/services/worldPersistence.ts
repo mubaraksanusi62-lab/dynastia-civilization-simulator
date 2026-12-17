@@ -11,6 +11,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import { markCollapsedCounterpartsInWorld, syncWorldMemoriesBaseline } from '../engine/memory';
 import { syncKingdomCapitals } from '../engine/simulation';
 import { AIDecisionRecord, AIProviderId, WorldState } from '../engine/types';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
@@ -119,6 +120,8 @@ export function migrateWorldState(raw: WorldState): WorldState {
   }
 
   syncKingdomCapitals(world);
+  syncWorldMemoriesBaseline(world);
+  markCollapsedCounterpartsInWorld(world);
   return world;
 }
 

@@ -40,6 +40,9 @@ const DiplomacyView = lazy(() =>
 const GodModeView = lazy(() =>
   import('./components/GodModeView').then((m) => ({ default: m.GodModeView }))
 );
+const HistoricalMemoryView = lazy(() =>
+  import('./components/HistoricalMemoryView').then((m) => ({ default: m.HistoricalMemoryView }))
+);
 const KingdomDetailsView = lazy(() =>
   import('./components/KingdomDetailsView').then((m) => ({ default: m.KingdomDetailsView }))
 );
@@ -417,6 +420,10 @@ function DynastiaAppInner() {
               setCitizenKingdomFilter(kId);
               setActiveTab('citizens');
             }}
+            onOpenMemoryForKingdom={(kId) => {
+              setSelectedKingdomId(kId);
+              setActiveTab('memory');
+            }}
           />
         )}
 
@@ -454,6 +461,15 @@ function DynastiaAppInner() {
         )}
 
         {activeTab === 'chronicle' && <WorldChronicleView key={`chr_${world.id}`} world={world} />}
+
+        {activeTab === 'memory' && (
+          <HistoricalMemoryView
+            key={`mem_${world.id}`}
+            world={world}
+            selectedKingdomId={resolvedKingdomId}
+            onSelectKingdom={setSelectedKingdomId}
+          />
+        )}
 
         {activeTab === 'god-mode' && (
           <GodModeView

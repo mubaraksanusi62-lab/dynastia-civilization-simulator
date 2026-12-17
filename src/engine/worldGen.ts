@@ -1,4 +1,5 @@
 import { SeededRNG } from './rng';
+import { syncWorldMemoriesBaseline } from './memory';
 import { DISCIPLINE_TOPICS } from './tech';
 import {
   AIProviderId,
@@ -712,7 +713,7 @@ export function generateWorld(config: WorldConfig, customAssignments?: Record<nu
 
   const now = new Date().toISOString();
   const uniqueSuffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-  return {
+  const world: WorldState = {
     id: `world_${config.seed.replace(/[^a-zA-Z0-9_-]/g, '')}_${uniqueSuffix}`,
     saveVersion: 1,
     config,
@@ -731,4 +732,6 @@ export function generateWorld(config: WorldConfig, customAssignments?: Record<nu
     createdAt: now,
     updatedAt: now,
   };
+  syncWorldMemoriesBaseline(world);
+  return world;
 }
