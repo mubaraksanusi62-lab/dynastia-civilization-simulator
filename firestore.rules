@@ -1,0 +1,148 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Health check document for startup connection verification
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // Global Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidUserPref(data, userId) {
+      return data.keys().hasAll(['ownerId', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'displayName', 'defaultDecisionInterval', 'defaultMaxAiCalls', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100))
+        && (!('defaultDecisionInterval' in data) || (data.defaultDecisionInterval is int && data.defaultDecisionInterval >= 1 && data.defaultDecisionInterval <= 100))
+        && (!('defaultMaxAiCalls' in data) || (data.defaultMaxAiCalls is int && data.defaultMaxAiCalls >= 1 && data.defaultMaxAiCalls <= 50))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidWorld(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'seed', 'year', 'kingdomCount', 'totalPopulation', 'saveVersion', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'seed', 'year', 'kingdomCount', 'totalPopulation', 'saveVersion', 'config', 'aiSettings', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.seed is string && data.seed.size() >= 1 && data.seed.size() <= 64
+        && data.year is int && data.year >= 0 && data.year <= 1000000
+        && data.kingdomCount is int && data.kingdomCount >= 0 && data.kingdomCount <= 64
+        && data.totalPopulation is int && data.totalPopulation >= 0
+        && data.saveVersion is int && data.saveVersion >= 1 && data.saveVersion <= 100
+        && (!('config' in data) || data.config is map)
+        && (!('aiSettings' in data) || data.aiSettings is map)
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidKingdomDoc(data, worldId) {
+      return data.keys().hasAll(['ownerId', 'worldId', 'name', 'status', 'payload', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'worldId', 'name', 'status', 'payload', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.worldId)
+        && data.worldId == worldId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.status in ['active', 'at_war', 'collapsed', 'vassal']
+        && data.payload is map
+        && data.updatedAt == request.time;
+    }
+
+    function isValidShardDoc(data, worldId) {
+      return data.keys().hasAll(['ownerId', 'worldId', 'kind', 'items', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'worldId', 'kind', 'items', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.worldId)
+        && data.worldId == worldId
+        && data.kind in ['geography', 'diplomacy', 'citizens', 'chronicle']
+        && data.items is list
+        && data.items.size() <= 500
+        && (data.items.size() == 0 || data.items[0] is map)
+        && data.updatedAt == request.time;
+    }
+
+    function isWorldOwner(worldId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/worlds/$(worldId))
+        && get(/databases/$(database)/documents/worlds/$(worldId)).data.ownerId == request.auth.uid;
+    }
+
+    // User preferences
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId && isValidUserPref(incoming(), userId);
+      allow update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId && isValidUserPref(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'defaultDecisionInterval', 'defaultMaxAiCalls', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Saved Worlds
+    match /worlds/{worldId} {
+      allow get: if isSignedIn() && isValidId(worldId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(worldId) && isValidWorld(incoming()) && incoming().createdAt == request.time;
+      allow update: if isSignedIn() && isValidId(worldId) && existing().ownerId == request.auth.uid
+        && isValidWorld(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'year', 'kingdomCount', 'totalPopulation', 'saveVersion', 'config', 'aiSettings', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(worldId) && existing().ownerId == request.auth.uid;
+
+      match /kingdoms/{kingdomId} {
+        allow get: if isValidId(worldId) && isValidId(kingdomId) && isWorldOwner(worldId);
+        allow list: if isSignedIn() && isValidId(worldId) && existing().ownerId == request.auth.uid;
+        allow create: if isSignedIn() && isValidId(worldId) && isValidId(kingdomId)
+          && isWorldOwner(worldId) && isValidKingdomDoc(incoming(), worldId);
+        allow update: if isSignedIn() && isValidId(worldId) && isValidId(kingdomId)
+          && existing().ownerId == request.auth.uid
+          && isWorldOwner(worldId)
+          && isValidKingdomDoc(incoming(), worldId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().worldId == existing().worldId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'status', 'payload', 'updatedAt']);
+        allow delete: if isValidId(worldId) && isValidId(kingdomId) && isWorldOwner(worldId);
+      }
+
+      match /shards/{shardId} {
+        allow get: if isValidId(worldId) && isValidId(shardId) && isWorldOwner(worldId);
+        allow list: if isSignedIn() && isValidId(worldId) && existing().ownerId == request.auth.uid;
+        allow create: if isSignedIn() && isValidId(worldId) && isValidId(shardId)
+          && isWorldOwner(worldId) && isValidShardDoc(incoming(), worldId);
+        allow update: if isSignedIn() && isValidId(worldId) && isValidId(shardId)
+          && existing().ownerId == request.auth.uid
+          && isWorldOwner(worldId)
+          && isValidShardDoc(incoming(), worldId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().worldId == existing().worldId
+          && incoming().kind == existing().kind
+          && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'updatedAt']);
+        allow delete: if isValidId(worldId) && isValidId(shardId) && isWorldOwner(worldId);
+      }
+    }
+  }
+}

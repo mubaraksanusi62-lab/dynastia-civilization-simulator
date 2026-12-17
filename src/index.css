@@ -1,0 +1,68 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #C6A45A;
+  --color-on-primary: #251A00;
+  --color-primary-container: #3F2E00;
+  --color-on-primary-container: #FFDF9D;
+  --color-secondary: #8294A7;
+  --color-on-secondary: #0A1D2C;
+  --color-secondary-container: #203242;
+  --color-on-secondary-container: #D2E4F9;
+  --color-tertiary: #7F8FC2;
+  --color-on-tertiary: #041845;
+  --color-tertiary-container: #1D2E5B;
+  --color-on-tertiary-container: #DBE1FF;
+  --color-surface: #101319;
+  --color-surface-container-lowest: #0B0D12;
+  --color-surface-container-low: #141820;
+  --color-surface-container: #191E27;
+  --color-surface-container-high: #232936;
+  --color-surface-container-highest: #2D3342;
+  --color-on-surface: #E9E4D8;
+  --color-on-surface-variant: #969BA5;
+  --color-outline: #5C626E;
+  --color-outline-variant: #2C323E;
+  --color-success: #2E6B4E;
+  --color-on-success: #FFFFFF;
+  --color-success-container: #143525;
+  --color-on-success-container: #A8E6C5;
+  --color-warning: #D49A3A;
+  --color-on-warning: #251A00;
+  --color-warning-container: #473107;
+  --color-on-warning-container: #FFDF9D;
+  --color-error: #B8322E;
+  --color-on-error: #FFFFFF;
+  --color-error-container: #591311;
+  --color-on-error-container: #FFDAD6;
+  --color-info: #4D5D8C;
+  --color-on-info: #FFFFFF;
+
+  --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-headline: "Cormorant Garamond", Georgia, serif;
+  --font-title: "Imprima", system-ui, sans-serif;
+  --font-body: "Imprima", system-ui, sans-serif;
+  --font-label: "Imprima", system-ui, sans-serif;
+  --font-mono: "Red Hat Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    background-color: #101319;
+    color: #E9E4D8;
+    font-family: "Imprima", system-ui, sans-serif;
+  }
+
+  .material-symbols-outlined {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    line-height: 1 !important;
+    box-sizing: content-box;
+    overflow: hidden;
+    white-space: nowrap;
+    direction: ltr;
+    vertical-align: middle;
+    user-select: none;
+  }
+}

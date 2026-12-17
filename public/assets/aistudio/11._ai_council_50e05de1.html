@@ -1,0 +1,281 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DYNASTIA — AI Council</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#C6A45A',
+        'on-primary': '#251A00',
+        'primary-container': '#3F2E00',
+        'on-primary-container': '#FFDF9D',
+        'secondary': '#8294A7',
+        'on-secondary': '#0A1D2C',
+        'secondary-container': '#203242',
+        'on-secondary-container': '#D2E4F9',
+        'tertiary': '#7F8FC2',
+        'on-tertiary': '#041845',
+        'tertiary-container': '#1D2E5B',
+        'on-tertiary-container': '#DBE1FF',
+        'surface': '#101319',
+        'surface-container-lowest': '#0B0D12',
+        'surface-container-low': '#141820',
+        'surface-container': '#191E27',
+        'surface-container-high': '#232936',
+        'surface-container-highest': '#2D3342',
+        'on-surface': '#E9E4D8',
+        'on-surface-variant': '#969BA5',
+        'outline': '#5C626E',
+        'outline-variant': '#2C323E',
+        'success': '#2E6B4E',
+        'on-success': '#FFFFFF',
+        'success-container': '#143525',
+        'on-success-container': '#A8E6C5',
+        'warning': '#D49A3A',
+        'on-warning': '#251A00',
+        'warning-container': '#473107',
+        'on-warning-container': '#FFDF9D',
+        'error': '#B8322E',
+        'on-error': '#FFFFFF',
+        'error-container': '#591311',
+        'on-error-container': '#FFDAD6',
+        'info': '#4D5D8C',
+        'on-info': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'xl': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Cormorant Garamond"', 'sans-serif'],
+        'headline': ['"Cormorant Garamond"', 'sans-serif'],
+        'title': ['"Imprima"', 'sans-serif'],
+        'body': ['"Imprima"', 'sans-serif'],
+        'label': ['"Imprima"', 'sans-serif'],
+        'mono': ['"Red Hat Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['44px', { lineHeight: '50px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'headline-sm': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.15px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Imprima:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface antialiased">
+  <div class="min-h-[884px] flex flex-col lg:flex-row bg-surface" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <!-- Desktop Side Navigation -->
+    <aside class="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 z-40 bg-surface-container-low border-r border-outline-variant justify-between">
+      <div class="p-gutter-lg flex flex-col gap-gutter-lg">
+        <a href="../01-main-menu/MainMenu.html" class="flex items-center gap-gutter-sm pb-gutter-md border-b border-outline-variant">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrBMemOtoYt54wQEhrFR3dAqdo3Tm9e96ty-mCkgbPELOMVT8_D9D6uGSGBJZ9sFbkUm2kmYVWNefI6cPSjtBHDRZqhdFBNzjlRyOcbmiFqbDFzkDYFgjTl8X2aeyTlc9ns56-r72V88M89KCeNZ51y137a8rY_-UtsJTfyg9rIg5Jp89Eu2u8LLV0-vmIBhgLIKk-N9PFLPuvK72NP6s4U60N01XNQBdVrjjrXhV0TCNcD0dNqC78DXNg" alt="DYNASTIA" class="w-8 h-8 rounded-full border border-primary/50 object-cover">
+          <span class="font-headline text-headline-sm text-primary tracking-wider uppercase">DYNASTIA</span>
+        </a>
+        <nav aria-label="Primary Navigation" class="flex flex-col gap-gutter-xs">
+          <a href="../03-main-world-view/MainWorldView.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface font-label text-label-md">
+            <span class="material-symbols-outlined text-title-md">public</span><span>World Map</span>
+          </a>
+          <a href="../04-kingdom-details/KingdomDetails.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface font-label text-label-md">
+            <span class="material-symbols-outlined text-title-md">fort</span><span>Kingdoms</span>
+          </a>
+          <a href="../06-diplomacy/Diplomacy.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface font-label text-label-md">
+            <span class="material-symbols-outlined text-title-md">handshake</span><span>Diplomacy</span>
+          </a>
+          <a href="../07-military/Military.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface font-label text-label-md">
+            <span class="material-symbols-outlined text-title-md">swords</span><span>Military</span>
+          </a>
+          <a href="../08-technology/Technology.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface font-label text-label-md">
+            <span class="material-symbols-outlined text-title-md">science</span><span>Technology</span>
+          </a>
+          <a href="../09-world-chronicle/WorldChronicle.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface font-label text-label-md">
+            <span class="material-symbols-outlined text-title-md">history_edu</span><span>World Chronicle</span>
+          </a>
+          <a href="../10-god-mode/GodMode.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded text-primary hover:bg-surface-container-high font-label text-label-md">
+            <span class="material-symbols-outlined text-title-md">auto_fix_high</span><span>God Mode</span>
+          </a>
+          <a href="../11-ai-council/AICouncil.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded bg-primary-container text-on-primary-container border border-primary/40 font-label text-label-md">
+            <span class="material-symbols-outlined text-title-md">psychology</span><span>AI Council</span>
+          </a>
+        </nav>
+      </div>
+      <div class="p-gutter-lg border-t border-outline-variant">
+        <a href="../12-settings/SettingsAPI.html" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface font-label text-label-md">
+          <span class="material-symbols-outlined text-title-md">tune</span><span>Settings &amp; API</span>
+        </a>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <div class="flex-1 lg:pl-64 flex flex-col min-h-[884px] pb-20 lg:pb-0" data-stitch-vh="min-h-[884px]===min-h-screen">
+      <header class="sticky top-0 z-30 bg-surface-container-low border-b border-outline-variant px-gutter-lg py-gutter-md">
+        <div class="max-w-5xl mx-auto flex items-center justify-between gap-gutter-md">
+          <div>
+            <h1 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">AI Council</h1>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Autonomous Sovereign Models &amp; Strategic Reasoning</p>
+          </div>
+          <a href="../12-settings/SettingsAPI.html" class="px-gutter-md py-gutter-xs rounded bg-surface-container-high border border-outline-variant text-secondary font-label text-label-md hover:border-primary">Configure Models</a>
+        </div>
+      </header>
+
+      <main class="flex-1 w-full max-w-5xl mx-auto px-gutter-lg py-gutter-xl grid grid-cols-1 md:grid-cols-2 gap-gutter-lg">
+        <!-- Ruler 1 -->
+        <article class="bg-surface-container border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="flex items-start justify-between gap-gutter-sm">
+            <div>
+              <h2 class="font-headline text-headline-sm text-primary">Emperor Valerius IV</h2>
+              <p class="font-body text-body-sm text-on-surface-variant">Kingdom of Aurelia · Diplomatic &amp; Methodical</p>
+            </div>
+            <span class="px-gutter-sm py-gutter-xs rounded-sm bg-primary-container text-on-primary-container font-mono text-mono-sm">Claude 3.7 Sonnet</span>
+          </header>
+          <div class="flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-sm text-on-surface-variant uppercase">Political Objective</span>
+            <p class="font-body text-body-md text-on-surface">Fortify Ashen Gate while expanding maritime grain trade with Valengrad.</p>
+          </div>
+          <div class="bg-surface-container-low rounded p-gutter-sm border border-outline-variant">
+            <span class="font-label text-label-sm text-on-surface-variant block">Recent Decision</span>
+            <p class="font-body text-body-sm text-on-surface">Dispatched Lady Isolde Vance to negotiate the Silverwatch Charter.</p>
+          </div>
+        </article>
+
+        <!-- Ruler 2 -->
+        <article class="bg-surface-container border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="flex items-start justify-between gap-gutter-sm">
+            <div>
+              <h2 class="font-headline text-headline-sm text-secondary">Grand Duchess Katarina</h2>
+              <p class="font-body text-body-sm text-on-surface-variant">Grand Duchy of Valengrad · Mercantile &amp; Pragmatic</p>
+            </div>
+            <span class="px-gutter-sm py-gutter-xs rounded-sm bg-secondary-container text-on-secondary-container font-mono text-mono-sm">Gemini 2.5 Pro</span>
+          </header>
+          <div class="flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-sm text-on-surface-variant uppercase">Political Objective</span>
+            <p class="font-body text-body-md text-on-surface">Monopolize Frostbite Sea shipping lanes and avoid land wars.</p>
+          </div>
+          <div class="bg-surface-container-low rounded p-gutter-sm border border-outline-variant">
+            <span class="font-label text-label-sm text-on-surface-variant block">Recent Decision</span>
+            <p class="font-body text-body-sm text-on-surface">Proposed 12% customs reduction to Free Cities of Myr.</p>
+          </div>
+        </article>
+
+        <!-- Ruler 3 -->
+        <article class="bg-surface-container border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="flex items-start justify-between gap-gutter-sm">
+            <div>
+              <h2 class="font-headline text-headline-sm text-on-error-container">High Thane Thorin</h2>
+              <p class="font-body text-body-sm text-on-surface-variant">Ironhold Covenant · Aggressive &amp; Expansionist</p>
+            </div>
+            <span class="px-gutter-sm py-gutter-xs rounded-sm bg-surface-container-high text-on-surface font-mono text-mono-sm">GPT-4o</span>
+          </header>
+          <div class="flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-sm text-on-surface-variant uppercase">Political Objective</span>
+            <p class="font-body text-body-md text-on-surface">Seize Aurelian ironworks and break the southern blockade.</p>
+          </div>
+          <div class="bg-surface-container-low rounded p-gutter-sm border border-outline-variant">
+            <span class="font-label text-label-sm text-on-surface-variant block">Recent Decision</span>
+            <p class="font-body text-body-sm text-on-surface">Ordered 18,400 Vanguard levies to besiege Ashen Gate.</p>
+          </div>
+        </article>
+
+        <!-- Ruler 4 -->
+        <article class="bg-surface-container border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="flex items-start justify-between gap-gutter-sm">
+            <div>
+              <h2 class="font-headline text-headline-sm text-on-success-container">Arch-Druidess Lyra</h2>
+              <p class="font-body text-body-sm text-on-surface-variant">Sylvan Reach · Isolationist &amp; Scholarly</p>
+            </div>
+            <span class="px-gutter-sm py-gutter-xs rounded-sm bg-success-container text-on-success-container font-mono text-mono-sm">Llama 4 Maverick</span>
+          </header>
+          <div class="flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-sm text-on-surface-variant uppercase">Political Objective</span>
+            <p class="font-body text-body-md text-on-surface">Preserve ancient forest sanctuaries and advance herbal medicine.</p>
+          </div>
+          <div class="bg-surface-container-low rounded p-gutter-sm border border-outline-variant">
+            <span class="font-label text-label-sm text-on-surface-variant block">Recent Decision</span>
+            <p class="font-body text-body-sm text-on-surface">Renewed timber trade pact with the Sunken Emirate of Qadir.</p>
+          </div>
+        </article>
+      </main>
+    </div>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav aria-label="Mobile Navigation" class="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-surface-container-low border-t border-outline-variant grid grid-cols-5">
+      <a href="../03-main-world-view/MainWorldView.html" class="flex flex-col items-center justify-center py-2 text-on-surface-variant hover:text-on-surface">
+        <span class="material-symbols-outlined text-title-md">public</span>
+        <span class="font-label text-label-sm">World</span>
+      </a>
+      <a href="../06-diplomacy/Diplomacy.html" class="flex flex-col items-center justify-center py-2 text-on-surface-variant hover:text-on-surface">
+        <span class="material-symbols-outlined text-title-md">handshake</span>
+        <span class="font-label text-label-sm">Diplomacy</span>
+      </a>
+      <a href="../07-military/Military.html" class="flex flex-col items-center justify-center py-2 text-on-surface-variant hover:text-on-surface">
+        <span class="material-symbols-outlined text-title-md">swords</span>
+        <span class="font-label text-label-sm">Military</span>
+      </a>
+      <a href="../10-god-mode/GodMode.html" class="flex flex-col items-center justify-center py-2 text-on-surface-variant hover:text-on-surface">
+        <span class="material-symbols-outlined text-title-md">auto_fix_high</span>
+        <span class="font-label text-label-sm">God Mode</span>
+      </a>
+      <a href="../09-world-chronicle/WorldChronicle.html" class="flex flex-col items-center justify-center py-2 text-on-surface-variant hover:text-on-surface">
+        <span class="material-symbols-outlined text-title-md">history_edu</span>
+        <span class="font-label text-label-sm">Chronicle</span>
+      </a>
+    </nav>
+  </div>
+
+
+</body></html>

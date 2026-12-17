@@ -1,0 +1,165 @@
+{
+  "entities": {
+    "UserPreference": {
+      "title": "UserPreference",
+      "description": "Player preferences and default simulation settings for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "defaultDecisionInterval": {
+          "type": "integer"
+        },
+        "defaultMaxAiCalls": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "updatedAt"]
+    },
+    "World": {
+      "title": "World",
+      "description": "Top-level metadata and configuration for a saved DYNASTIA simulation world.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "seed": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "year": {
+          "type": "integer"
+        },
+        "kingdomCount": {
+          "type": "integer"
+        },
+        "totalPopulation": {
+          "type": "integer"
+        },
+        "saveVersion": {
+          "type": "integer"
+        },
+        "config": {
+          "type": "object",
+          "description": "World generation configuration."
+        },
+        "aiSettings": {
+          "type": "object",
+          "description": "AI provider routing and cost management settings."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "seed", "year", "kingdomCount", "totalPopulation", "saveVersion", "createdAt", "updatedAt"]
+    },
+    "KingdomDoc": {
+      "title": "KingdomDoc",
+      "description": "Individual kingdom simulation state stored under a world.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "worldId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "at_war", "collapsed", "vassal"]
+        },
+        "payload": {
+          "type": "object",
+          "description": "Structured kingdom telemetry, ruler, economy, military, infrastructure, and AI assignment."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "worldId", "name", "status", "payload", "updatedAt"]
+    },
+    "WorldStateDoc": {
+      "title": "WorldStateDoc",
+      "description": "Partitioned world state shard (geography, diplomacy, citizens, chronicle) keeping document sizes well below 1MB.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "worldId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["geography", "diplomacy", "citizens", "chronicle"]
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded shard array for state items."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "worldId", "kind", "items", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPreference" },
+      "description": "Owner-only user preferences."
+    },
+    "/worlds/{worldId}": {
+      "schema": { "$ref": "#/entities/World" },
+      "description": "Saved simulation world metadata owned by a player."
+    },
+    "/worlds/{worldId}/kingdoms/{kingdomId}": {
+      "schema": { "$ref": "#/entities/KingdomDoc" },
+      "description": "Kingdom state documents belonging to a saved world."
+    },
+    "/worlds/{worldId}/shards/{shardId}": {
+      "schema": { "$ref": "#/entities/WorldStateDoc" },
+      "description": "Partitioned geography, diplomacy, citizen, and chronicle shards for a saved world."
+    }
+  }
+}

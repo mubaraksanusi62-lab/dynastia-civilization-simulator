@@ -1,0 +1,6 @@
+{
+  "name": "DYNASTIA — Living AI Civilization Simulator",
+  "description": "A living grand strategy civilization simulator where AI-governed kingdoms rise, negotiate, war, evolve, and collapse under God Mode observation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
