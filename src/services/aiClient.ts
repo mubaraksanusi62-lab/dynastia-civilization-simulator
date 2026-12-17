@@ -10,7 +10,7 @@ export interface ProviderStatusInfo {
   lastError: string | null;
 }
 
-export type ProvidersStatusMap = Record<'gemini' | 'openrouter' | 'nvidia', ProviderStatusInfo>;
+export type ProvidersStatusMap = Record<'openrouter' | 'nvidia', ProviderStatusInfo>;
 
 export async function fetchProvidersStatus(): Promise<ProvidersStatusMap | null> {
   try {
@@ -58,31 +58,44 @@ export async function testProviderConnection(
 export async function requestKingdomAIDecision(
   world: WorldState,
   kingdomId: string
-): Promise<{ decision: AIDecision; usedFallback: boolean; error?: string }> {
+): Promise<{ decision: AIDecision; usedFallback: boolean; source: AIProviderId; error?: string }> {
   const k = world.kingdoms.find((item) => item.id === kingdomId);
   if (!k || k.status === 'collapsed') {
-    return { decision: generateFallbackDecision(world, kingdomId), usedFallback: true };
+    return { decision: generateFallbackDecision(world, kingdomId), usedFallback: true, source: 'local' };
   }
 
-  if (!k.aiConfig.enabled || k.aiConfig.provider === 'local') {
-    return { decision: generateFallbackDecision(world, kingdomId), usedFallback: true };
+  const provider = k.aiConfig.provider;
+  if (!k.aiConfig.enabled || (provider !== 'openrouter' && provider !== 'nvidia')) {
+    return { decision: generateFallbackDecision(world, kingdomId), usedFallback: true, source: 'local' };
   }
 
   const context = buildScopedKingdomPromptContext(world, kingdomId);
   if (!context) {
-    return { decision: generateFallbackDecision(world, kingdomId), usedFallback: true };
+    return { decision: generateFallbackDecision(world, kingdomId), usedFallback: true, source: 'local' };
   }
 
   try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 11000);
     const res = await fetch('/api/ai/ruler-decision', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
       body: JSON.stringify({
-        provider: k.aiConfig.provider,
+        provider,
         model: k.aiConfig.model,
         context,
       }),
     });
+    clearTimeout(timer);
+    if (res.status === 429) {
+      return {
+        decision: generateFallbackDecision(world, kingdomId),
+        usedFallback: true,
+        source: 'local',
+        error: 'Rate limit reached; used local heuristic strategy.',
+      };
+    }
     const data = (await res.json()) as {
       ok: boolean;
       decision?: Partial<AIDecision>;
@@ -100,17 +113,20 @@ export async function requestKingdomAIDecision(
           edictTitle: String(data.decision.edictTitle || 'Royal Decree'),
         },
         usedFallback: false,
+        source: provider,
       };
     }
     return {
       decision: generateFallbackDecision(world, kingdomId),
       usedFallback: true,
+      source: 'local',
       error: data.error || 'AI provider returned invalid response; using local fallback.',
     };
   } catch (err) {
     return {
       decision: generateFallbackDecision(world, kingdomId),
       usedFallback: true,
+      source: 'local',
       error: err instanceof Error ? err.message : 'AI endpoint unreachable; using local fallback.',
     };
   }

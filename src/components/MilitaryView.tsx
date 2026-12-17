@@ -1,5 +1,10 @@
 import React, { useState } from 'react';
-import { applyGodIntervention, getTotalMilitaryPower } from '../engine/simulation';
+import {
+  applyGodIntervention,
+  getCurrentMilitaryPersonnel,
+  getMaxMilitaryManpower,
+  getTotalMilitaryPower,
+} from '../engine/simulation';
 import { WorldState } from '../engine/types';
 import { KingdomCrestSvg } from './HeraldrySvg';
 
@@ -49,10 +54,15 @@ export const MilitaryView: React.FC<MilitaryViewProps> = ({ world, onUpdateWorld
     const next = structuredClone(world);
     const k = next.kingdoms.find((item) => item.id === kingdomId);
     if (!k || k.treasury < 320) return;
+    const headroom = getMaxMilitaryManpower(k) - getCurrentMilitaryPersonnel(k);
+    if (headroom < 600) return;
+    const addInf = Math.min(1800, Math.round(headroom * 0.72));
+    const addCav = Math.min(450, Math.max(0, headroom - addInf));
+    const addSiege = k.techLevel >= 3 ? Math.min(160, Math.max(0, headroom - addInf - addCav)) : 0;
     k.treasury -= 320;
-    k.military.infantry += 1800;
-    k.military.cavalry += 450;
-    if (k.techLevel >= 3) k.military.siege += 160;
+    k.military.infantry += addInf;
+    k.military.cavalry += addCav;
+    k.military.siege += addSiege;
     k.military.morale = Math.min(100, k.military.morale + 5);
     onUpdateWorld(next);
   };
@@ -257,8 +267,13 @@ export const MilitaryView: React.FC<MilitaryViewProps> = ({ world, onUpdateWorld
                   </span>
                   <button
                     type="button"
-                    disabled={k.treasury < 320}
+                    disabled={k.treasury < 320 || getMaxMilitaryManpower(k) - getCurrentMilitaryPersonnel(k) < 600}
                     onClick={() => handleReinforceLegions(k.id)}
+                    title={
+                      getMaxMilitaryManpower(k) - getCurrentMilitaryPersonnel(k) < 600
+                        ? 'Manpower cap reached (8% of population)'
+                        : 'Raise regional levy'
+                    }
                     className="px-2.5 py-1 rounded bg-surface-container-high border border-outline-variant hover:border-primary disabled:opacity-40 text-xs font-label font-semibold text-on-surface"
                   >
                     Levy (320 g)

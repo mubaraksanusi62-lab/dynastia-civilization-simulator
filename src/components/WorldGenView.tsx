@@ -17,9 +17,8 @@ interface WorldGenViewProps {
 }
 
 const PROVIDER_DEFAULT_MODELS: Record<AIProviderId, string> = {
-  gemini: 'gemini-4-hydrogen',
   openrouter: 'qwen/qwen-2.5-72b-instruct',
-  nvidia: 'nvidia/llama-3.1-nemotron-70b-instruct',
+  nvidia: 'nvidia/nemotron-3.5-lightning-30b-a3b',
   local: 'dynastia-heuristic-v1',
 };
 
@@ -38,11 +37,11 @@ export const WorldGenView: React.FC<WorldGenViewProps> = ({ onBack, onStartWorld
   });
 
   const [assignments, setAssignments] = useState<Record<number, { provider: AIProviderId; model: string }>>({
-    0: { provider: 'gemini', model: 'gemini-4-hydrogen' },
-    1: { provider: 'openrouter', model: 'qwen/qwen-2.5-72b-instruct' },
+    0: { provider: 'openrouter', model: 'qwen/qwen-2.5-72b-instruct' },
+    1: { provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' },
     2: { provider: 'openrouter', model: 'deepseek/deepseek-chat' },
-    3: { provider: 'nvidia', model: 'nvidia/llama-3.1-nemotron-70b-instruct' },
-    4: { provider: 'gemini', model: 'gemini-3.5-flash-lite' },
+    3: { provider: 'nvidia', model: 'qwen/qwen4-35b-a3b' },
+    4: { provider: 'local', model: 'dynastia-heuristic-v1' },
     5: { provider: 'local', model: 'dynastia-heuristic-v1' },
   });
 
@@ -460,7 +459,6 @@ export const WorldGenView: React.FC<WorldGenViewProps> = ({ onBack, onStartWorld
                         }}
                         className="bg-surface-container-high border border-outline-variant rounded px-2 py-1 font-label text-xs text-on-surface"
                       >
-                        <option value="gemini">Google Gemini</option>
                         <option value="openrouter">OpenRouter</option>
                         <option value="nvidia">NVIDIA</option>
                         <option value="local">Local Fallback</option>

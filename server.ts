@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import express from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -15,9 +15,42 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
 
+function createRateLimiter(maxRequests: number, windowMs: number) {
+  const hits = new Map<string, number[]>();
+  return (req: Request, res: Response, next: NextFunction) => {
+    const key = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    const recent = (hits.get(key) ?? []).filter((ts) => now - ts < windowMs);
+    if (recent.length >= maxRequests) {
+      res.status(429).json({
+        ok: false,
+        error: 'Rate limit exceeded for AI gateway requests. Falling back to local strategy.',
+        message: 'Rate limit exceeded. Please wait briefly before retesting.',
+      });
+      return;
+    }
+    recent.push(now);
+    hits.set(key, recent);
+    if (hits.size > 500) {
+      for (const [k, list] of hits.entries()) {
+        if (list.every((ts) => now - ts >= windowMs)) hits.delete(k);
+      }
+    }
+    next();
+  };
+}
+
+function isSupportedProvider(value: unknown): value is ServerProviderId {
+  return value === 'openrouter' || value === 'nvidia';
+}
+
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '512kb' }));
+  app.set('trust proxy', true);
+  app.use(express.json({ limit: '256kb' }));
+
+  const decisionLimiter = createRateLimiter(45, 60_000);
+  const testLimiter = createRateLimiter(15, 60_000);
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'dynastia-server' });
@@ -28,19 +61,19 @@ async function startServer() {
   });
 
   app.get('/api/ai/models/:provider', async (req, res) => {
-    const provider = req.params.provider as ServerProviderId;
-    if (provider !== 'gemini' && provider !== 'openrouter' && provider !== 'nvidia') {
-      res.status(400).json({ error: 'Unsupported provider' });
+    const provider = req.params.provider;
+    if (!isSupportedProvider(provider)) {
+      res.status(400).json({ error: 'Unsupported provider. Only openrouter and nvidia are supported.' });
       return;
     }
     const models = await listProviderModels(provider);
     res.json({ provider, models });
   });
 
-  app.post('/api/ai/providers/test', async (req, res) => {
+  app.post('/api/ai/providers/test', testLimiter, async (req, res) => {
     const { provider, model } = (req.body ?? {}) as { provider?: unknown; model?: unknown };
-    if (provider !== 'gemini' && provider !== 'openrouter' && provider !== 'nvidia') {
-      res.status(400).json({ ok: false, message: 'Invalid provider' });
+    if (!isSupportedProvider(provider)) {
+      res.status(400).json({ ok: false, message: 'Unsupported provider. Only openrouter and nvidia are available.' });
       return;
     }
     const cleanModel = typeof model === 'string' && model.length <= 120 ? model.trim() : undefined;
@@ -48,14 +81,14 @@ async function startServer() {
     res.json(result);
   });
 
-  app.post('/api/ai/ruler-decision', async (req, res) => {
+  app.post('/api/ai/ruler-decision', decisionLimiter, async (req, res) => {
     const { provider, model, context } = (req.body ?? {}) as {
       provider?: unknown;
       model?: unknown;
       context?: unknown;
     };
-    if (provider !== 'gemini' && provider !== 'openrouter' && provider !== 'nvidia') {
-      res.status(400).json({ ok: false, error: 'Invalid AI provider' });
+    if (!isSupportedProvider(provider)) {
+      res.status(400).json({ ok: false, error: 'Unsupported AI provider. Only openrouter and nvidia are available.' });
       return;
     }
     if (typeof model !== 'string' || model.length === 0 || model.length > 140) {

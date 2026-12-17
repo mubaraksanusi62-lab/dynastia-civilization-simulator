@@ -1,6 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
-
-export type ServerProviderId = 'gemini' | 'openrouter' | 'nvidia';
+export type ServerProviderId = 'openrouter' | 'nvidia';
 
 interface ProviderStats {
   calls: number;
@@ -10,19 +8,12 @@ interface ProviderStats {
 }
 
 const stats: Record<ServerProviderId, ProviderStats> = {
-  gemini: { calls: 0, errors: 0, lastLatencyMs: null, lastError: null },
   openrouter: { calls: 0, errors: 0, lastLatencyMs: null, lastError: null },
   nvidia: { calls: 0, errors: 0, lastLatencyMs: null, lastError: null },
 };
 
 let openRouterModelsCache: { ts: number; models: string[] } | null = null;
 let nvidiaModelsCache: { ts: number; models: string[] } | null = null;
-
-const CURATED_GEMINI_MODELS = [
-  'gemini-4-hydrogen',
-  'gemini-3.5-flash-lite',
-  'gemini-4-neon',
-];
 
 const CURATED_OPENROUTER_MODELS = [
   'qwen/qwen-2.5-72b-instruct',
@@ -32,36 +23,22 @@ const CURATED_OPENROUTER_MODELS = [
 ];
 
 const CURATED_NVIDIA_MODELS = [
-  'nvidia/llama-3.1-nemotron-70b-instruct',
-  'meta/llama-3.3-70b-instruct',
-  'deepseek-ai/deepseek-r1',
-  'qwen/qwen2.5-72b-instruct',
+  'nvidia/nemotron-3.5-lightning-30b-a3b',
+  'qwen/qwen4-35b-a3b',
+  'nvidia/nemotron-3.5-bolt-e4b',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
 ];
 
 function isKeyConfigured(val: string | undefined): boolean {
   if (!val) return false;
   const trimmed = val.trim();
   if (!trimmed) return false;
-  if (trimmed === 'MY_GEMINI_API_KEY' || trimmed.startsWith('YOUR_')) return false;
+  if (trimmed.startsWith('YOUR_') || trimmed.startsWith('MY_')) return false;
   return true;
-}
-
-function getGeminiClient(): GoogleGenAI | null {
-  const key = process.env.GEMINI_API_KEY;
-  if (!isKeyConfigured(key)) return null;
-  return new GoogleGenAI({
-    apiKey: key,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
 }
 
 export function getProvidersStatus() {
   return {
-    gemini: {
-      configured: isKeyConfigured(process.env.GEMINI_API_KEY),
-      defaultModel: 'gemini-4-hydrogen',
-      ...stats.gemini,
-    },
     openrouter: {
       configured: isKeyConfigured(process.env.OPENROUTER_API_KEY),
       defaultModel: 'qwen/qwen-2.5-72b-instruct',
@@ -69,7 +46,7 @@ export function getProvidersStatus() {
     },
     nvidia: {
       configured: isKeyConfigured(process.env.NVIDIA_API_KEY),
-      defaultModel: 'nvidia/llama-3.1-nemotron-70b-instruct',
+      defaultModel: 'nvidia/nemotron-3.5-lightning-30b-a3b',
       ...stats.nvidia,
     },
   };
@@ -77,9 +54,6 @@ export function getProvidersStatus() {
 
 export async function listProviderModels(provider: ServerProviderId): Promise<string[]> {
   const now = Date.now();
-  if (provider === 'gemini') {
-    return CURATED_GEMINI_MODELS;
-  }
 
   if (provider === 'openrouter') {
     if (openRouterModelsCache && now - openRouterModelsCache.ts < 600_000) {
@@ -99,7 +73,7 @@ export async function listProviderModels(provider: ServerProviderId): Promise<st
         const json = (await res.json()) as { data?: Array<{ id?: string }> };
         const ids = (json.data ?? [])
           .map((m) => m.id)
-          .filter((id): id is string => typeof id === 'string' && id.length > 0)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0 && !id.toLowerCase().includes('gemini'))
           .slice(0, 40);
         if (ids.length > 0) {
           const merged = Array.from(new Set([...CURATED_OPENROUTER_MODELS, ...ids]));
@@ -151,7 +125,7 @@ export async function listProviderModels(provider: ServerProviderId): Promise<st
 async function fetchWithTimeoutAndRetry(
   url: string,
   init: RequestInit,
-  timeoutMs = 12000,
+  timeoutMs = 10000,
   retries = 1
 ): Promise<Response> {
   let lastErr: unknown = null;
@@ -181,57 +155,6 @@ export async function testProviderConnectivity(
   model?: string
 ): Promise<{ ok: boolean; latencyMs: number; model: string; message: string }> {
   const start = Date.now();
-  if (provider === 'gemini') {
-    const client = getGeminiClient();
-    const primaryModel = model || 'gemini-4-hydrogen';
-    if (!client) {
-      stats.gemini.lastError = 'GEMINI_API_KEY not configured in environment secrets.';
-      return {
-        ok: false,
-        latencyMs: Date.now() - start,
-        model: primaryModel,
-        message: 'GEMINI_API_KEY is not configured in server secrets.',
-      };
-    }
-    const candidates = primaryModel === 'gemini-3.5-flash-lite'
-      ? [primaryModel]
-      : [primaryModel, 'gemini-3.5-flash-lite'];
-    let lastError = 'Gemini request failed';
-    for (const candidateModel of candidates) {
-      try {
-        stats.gemini.calls += 1;
-        const interaction = await Promise.race([
-          client.interactions.create({
-            model: candidateModel,
-            input: 'Reply with the single word: READY',
-            generation_config: { thinking_level: 'low' },
-            store: false,
-          }),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('503 Gemini upstream timeout (7s)')), 7000)
-          ),
-        ]);
-        const latencyMs = Date.now() - start;
-        stats.gemini.lastLatencyMs = latencyMs;
-        stats.gemini.lastError = null;
-        return {
-          ok: true,
-          latencyMs,
-          model: candidateModel,
-          message: `Connected (${(interaction.output_text || 'OK').trim().slice(0, 32)})`,
-        };
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : 'Gemini request failed';
-        if (!lastError.includes('503') && !lastError.toLowerCase().includes('demand')) {
-          break;
-        }
-      }
-    }
-    const latencyMs = Date.now() - start;
-    stats.gemini.errors += 1;
-    stats.gemini.lastError = lastError;
-    return { ok: false, latencyMs, model: primaryModel, message: lastError };
-  }
 
   if (provider === 'openrouter') {
     const chosenModel = model || 'qwen/qwen-2.5-72b-instruct';
@@ -279,7 +202,7 @@ export async function testProviderConnectivity(
   }
 
   // NVIDIA
-  const chosenModel = model || 'nvidia/llama-3.1-nemotron-70b-instruct';
+  const chosenModel = model || 'nvidia/nemotron-3.5-lightning-30b-a3b';
   if (!isKeyConfigured(process.env.NVIDIA_API_KEY)) {
     stats.nvidia.lastError = 'NVIDIA_API_KEY not configured.';
     return {
@@ -322,45 +245,6 @@ export async function testProviderConnectivity(
   }
 }
 
-const DECISION_SCHEMA = {
-  type: 'object',
-  properties: {
-    action: {
-      type: 'string',
-      enum: [
-        'construct_building',
-        'boost_agriculture',
-        'change_taxation',
-        'recruit_troops',
-        'research_tech',
-        'establish_trade',
-        'negotiate_alliance',
-        'demand_territory',
-        'declare_war',
-        'offer_peace',
-        'suppress_rebellion',
-        'expand_settlements',
-        'hold_steady',
-      ],
-    },
-    targetKingdomId: { type: 'string' },
-    buildingType: {
-      type: 'string',
-      enum: [
-        'farms', 'roads', 'markets', 'workshops', 'mines', 'fortifications', 'ports', 'universities', 'hospitals', 'factories',
-      ],
-    },
-    taxRate: { type: 'integer' },
-    discipline: {
-      type: 'string',
-      enum: ['agriculture', 'engineering', 'medicine', 'military', 'science'],
-    },
-    reasoning: { type: 'string' },
-    edictTitle: { type: 'string' },
-  },
-  required: ['action', 'reasoning', 'edictTitle'],
-};
-
 function extractJsonObject(rawText: string): Record<string, unknown> | null {
   const trimmed = rawText.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -394,60 +278,8 @@ export async function requestRulerDecision(params: {
 }): Promise<{ ok: boolean; decision?: Record<string, unknown>; latencyMs: number; error?: string }> {
   const start = Date.now();
   const systemPrompt =
-    'You are the sovereign AI ruler of a kingdom in DYNASTIA. Decide ONE strategic action based ONLY on your kingdom state, personality, resources, and known neighbors. Return valid JSON matching {action, targetKingdomId?, buildingType?, taxRate?, discipline?, reasoning, edictTitle}. Keep reasoning under 25 words and edictTitle under 7 words.';
+    'You are the sovereign AI ruler of a kingdom in DYNASTIA. Decide ONE strategic action based ONLY on your kingdom state, personality, resources, and knownNeighbors. For diplomacy/war actions, set targetKingdomId to the exact neighbor id (e.g., "k_2") from knownNeighbors. Valid actions: construct_building, boost_agriculture, change_taxation, recruit_troops, research_tech, establish_trade, negotiate_alliance, demand_territory, declare_war, offer_peace, suppress_rebellion, expand_settlements, hold_steady. Return ONLY valid JSON matching {action, targetKingdomId?, buildingType?, taxRate?, discipline?, reasoning, edictTitle}. Keep reasoning under 25 words and edictTitle under 7 words.';
   const userPrompt = `Current kingdom situation:\n${JSON.stringify(params.context)}`;
-
-  if (params.provider === 'gemini') {
-    const client = getGeminiClient();
-    if (!client) {
-      return {
-        ok: false,
-        latencyMs: Date.now() - start,
-        error: 'GEMINI_API_KEY not configured on server',
-      };
-    }
-    const primaryModel = params.model || 'gemini-4-hydrogen';
-    const candidates = primaryModel === 'gemini-3.5-flash-lite'
-      ? [primaryModel]
-      : [primaryModel, 'gemini-3.5-flash-lite'];
-
-    let lastError = 'Gemini API error';
-    for (const candidateModel of candidates) {
-      try {
-        stats.gemini.calls += 1;
-        const interaction = await client.interactions.create({
-          model: candidateModel,
-          input: userPrompt,
-          system_instruction: systemPrompt,
-          generation_config: { thinking_level: 'low' },
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: DECISION_SCHEMA,
-          },
-          store: false,
-        });
-        const latencyMs = Date.now() - start;
-        stats.gemini.lastLatencyMs = latencyMs;
-        const parsed = extractJsonObject(interaction.output_text || '');
-        if (!parsed) {
-          stats.gemini.errors += 1;
-          return { ok: false, latencyMs, error: 'Invalid JSON returned from Gemini' };
-        }
-        stats.gemini.lastError = null;
-        return { ok: true, decision: parsed, latencyMs };
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : 'Gemini API error';
-        if (!lastError.includes('503') && !lastError.toLowerCase().includes('demand')) {
-          break;
-        }
-      }
-    }
-    const latencyMs = Date.now() - start;
-    stats.gemini.errors += 1;
-    stats.gemini.lastError = lastError;
-    return { ok: false, latencyMs, error: lastError };
-  }
 
   if (params.provider === 'openrouter') {
     if (!isKeyConfigured(process.env.OPENROUTER_API_KEY)) {
@@ -511,7 +343,7 @@ export async function requestRulerDecision(params: {
         Authorization: `Bearer ${process.env.NVIDIA_API_KEY}`,
       },
       body: JSON.stringify({
-        model: params.model || 'nvidia/llama-3.1-nemotron-70b-instruct',
+        model: params.model || 'nvidia/nemotron-3.5-lightning-30b-a3b',
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },

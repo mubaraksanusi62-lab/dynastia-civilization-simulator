@@ -2,6 +2,8 @@ import { SeededRNG } from './rng';
 import { DISCIPLINE_TOPICS, getAgeInfo, INFRASTRUCTURE_INFO } from './tech';
 import {
   AIDecision,
+  AIDecisionRecord,
+  AIProviderId,
   ChronicleEvent,
   Citizen,
   CitizenRole,
@@ -14,6 +16,7 @@ import {
   PersonalityType,
   TechDiscipline,
   Territory,
+  TerrainType,
   TreatyType,
   War,
   WorldState,
@@ -29,9 +32,17 @@ export function getRelation(world: WorldState, aId: string, bId: string): Diplom
   );
 }
 
+export function getMaxMilitaryManpower(k: Kingdom): number {
+  return Math.max(3000, Math.round(k.population * 0.08));
+}
+
+export function getCurrentMilitaryPersonnel(k: Kingdom): number {
+  return k.military.infantry + k.military.cavalry + k.military.siege;
+}
+
 export function getTotalMilitaryPower(k: Kingdom): number {
   const age = getAgeInfo(k.techLevel);
-  const raw = k.military.infantry + k.military.cavalry * 1.6 + k.military.siege * 2.1 + k.military.navy * 35;
+  const raw = k.military.infantry + k.military.cavalry * 1.55 + k.military.siege * 2.0 + k.military.navy * 32;
   const supplyFactor = k.resources.iron > 20 ? 1 : 0.78;
   return Math.round(raw * age.militaryMultiplier * (0.5 + k.military.morale / 200) * supplyFactor);
 }
@@ -55,9 +66,97 @@ export function getNeighborKingdomIds(world: WorldState, kingdomId: string): str
   return Array.from(ids);
 }
 
+const TERRAIN_CARRYING_CAP: Record<TerrainType, number> = {
+  fertile: 130_000,
+  plains: 100_000,
+  forest: 78_000,
+  hills: 72_000,
+  mountains: 55_000,
+  desert: 52_000,
+  tundra: 48_000,
+};
+
+export function computeKingdomCarryingCapacity(world: WorldState, k: Kingdom, owned?: Territory[]): number {
+  const provinces = owned ?? getKingdomTerritories(world, k.id);
+  if (provinces.length === 0) return 0;
+  const baseCap = provinces.reduce((sum, t) => sum + (TERRAIN_CARRYING_CAP[t.terrain] ?? 80_000), 0);
+  const climateMult =
+    world.config.climate === 'monsoon'
+      ? 1.06
+      : world.config.climate === 'arid'
+      ? 0.85
+      : world.config.climate === 'glacial'
+      ? 0.82
+      : 1.0;
+  const infraFactor =
+    1 +
+    Math.min(0.45, k.infrastructure.farms * 0.06) +
+    Math.min(0.27, k.disciplines.agriculture * 0.03) +
+    Math.min(0.25, k.techLevel * 0.025);
+  return Math.max(60_000, Math.round(baseCap * climateMult * infraFactor));
+}
+
+/**
+ * Ensures every non-collapsed kingdom has a valid owned capital territory and matching capitalName,
+ * and marks kingdoms with zero provinces as collapsed.
+ */
+export function syncKingdomCapitals(world: WorldState): void {
+  const validCapitalIds = new Set<string>();
+
+  for (const k of world.kingdoms) {
+    if (k.status === 'collapsed') continue;
+    const owned = getKingdomTerritories(world, k.id);
+    if (owned.length === 0) {
+      k.status = 'collapsed';
+      continue;
+    }
+
+    let cap = owned.find((t) => t.id === k.capitalTerritoryId);
+    if (!cap) {
+      cap = [...owned].sort((a, b) => b.population - a.population || b.development - a.development)[0];
+      k.capitalTerritoryId = cap.id;
+    }
+    k.capitalName = cap.settlementName;
+    validCapitalIds.add(cap.id);
+  }
+
+  for (const t of world.territories) {
+    t.isCapital = t.ownerId !== null && validCapitalIds.has(t.id);
+  }
+}
+
+function resolveEventLocation(world: WorldState, event: Omit<ChronicleEvent, 'id'>): string {
+  const primaryId = event.kingdomIds[0];
+  if (!primaryId) return event.location;
+  const primary = world.kingdoms.find((k) => k.id === primaryId);
+  if (!primary) return event.location;
+
+  const ownedNames = new Set(getKingdomTerritories(world, primary.id).map((t) => t.settlementName));
+  if (ownedNames.has(event.location)) return event.location;
+
+  // For bilateral events (war/treaty/independence/transfer), allow any participating kingdom's owned province
+  if (event.kingdomIds.length > 1) {
+    for (const kid of event.kingdomIds) {
+      const kOwned = getKingdomTerritories(world, kid);
+      if (kOwned.some((t) => t.settlementName === event.location)) {
+        return event.location;
+      }
+    }
+  }
+
+  const primaryOwned = getKingdomTerritories(world, primary.id);
+  if (primaryOwned.length > 0) {
+    const cap = primaryOwned.find((t) => t.id === primary.capitalTerritoryId) ?? primaryOwned[0];
+    return cap.settlementName;
+  }
+  return event.location || primary.capitalName;
+}
+
 function addChronicle(world: WorldState, event: Omit<ChronicleEvent, 'id'>) {
+  const location = resolveEventLocation(world, event);
   world.chronicle.unshift({
     ...event,
+    location,
     id: `evt_${world.year}_${world.tickCount}_${world.chronicle.length + 1}`,
   });
   if (world.chronicle.length > 300) {
@@ -66,13 +165,9 @@ function addChronicle(world: WorldState, event: Omit<ChronicleEvent, 'id'>) {
 }
 
 function updateKingdomStatusFromWars(world: WorldState) {
+  syncKingdomCapitals(world);
   for (const k of world.kingdoms) {
     if (k.status === 'collapsed') continue;
-    const owned = getKingdomTerritories(world, k.id);
-    if (owned.length === 0) {
-      k.status = 'collapsed';
-      continue;
-    }
     const inWar = world.wars.some(
       (w) => w.status === 'active' && (w.attackerId === k.id || w.defenderId === k.id)
     );
@@ -86,6 +181,9 @@ function createWarBetween(
   defender: Kingdom,
   casusBelli: string
 ): War | null {
+  if (attacker.id === defender.id || attacker.status === 'collapsed' || defender.status === 'collapsed') {
+    return null;
+  }
   const existing = world.wars.find(
     (w) =>
       w.status === 'active' &&
@@ -101,7 +199,7 @@ function createWarBetween(
   if (!borderTarget) return null;
 
   const war: War = {
-    id: `war_${attacker.id}_${defender.id}_${world.year}`,
+    id: `war_${attacker.id}_${defender.id}_${world.year}_${world.wars.length + 1}`,
     name: `${attacker.adjective}–${defender.adjective} War`,
     attackerId: attacker.id,
     defenderId: defender.id,
@@ -138,14 +236,15 @@ function createWarBetween(
     title: `${war.name} Declared`,
     description: `${attacker.name} marched on ${defender.name} citing ${casusBelli}, opening a siege at ${borderTarget.settlementName}.`,
     location: borderTarget.settlementName,
-    kingdomIds: [attacker.id, defender.id],
-    consequence: `Border siege begun; treaties annulled.`,
+    kingdomIds: [defender.id, attacker.id],
+    consequence: `Border siege begun; prior treaties annulled.`,
   });
 
   return war;
 }
 
 function concludeWar(world: WorldState, war: War, winnerId: string | null, reason: string) {
+  const lastSiegeLoc = war.activeSiege?.territoryName;
   war.status = 'ended';
   war.endYear = world.year;
   war.activeSiege = null;
@@ -153,15 +252,16 @@ function concludeWar(world: WorldState, war: War, winnerId: string | null, reaso
   const defender = world.kingdoms.find((k) => k.id === war.defenderId);
   if (!attacker || !defender) return;
 
+  let treatySite = lastSiegeLoc;
+
   if (winnerId === attacker.id) {
     const defTerrs = getKingdomTerritories(world, defender.id);
     const seized = defTerrs.find((t) => !t.isCapital) ?? defTerrs[0];
     if (seized) {
       seized.ownerId = attacker.id;
       seized.occupierId = null;
-      if (seized.isCapital) {
-        seized.isCapital = false;
-      }
+      seized.isCapital = false;
+      treatySite = seized.settlementName;
       war.outcomeSummary = `${attacker.name} annexed ${seized.settlementName} and claimed war reparations.`;
     } else {
       war.outcomeSummary = `${attacker.name} prevailed in ${war.name}.`;
@@ -180,6 +280,8 @@ function concludeWar(world: WorldState, war: War, winnerId: string | null, reaso
     war.outcomeSummary = `White peace signed (${reason}).`;
   }
 
+  syncKingdomCapitals(world);
+
   const rel = getRelation(world, attacker.id, defender.id);
   if (rel) {
     rel.treaty = 'truce';
@@ -188,22 +290,27 @@ function concludeWar(world: WorldState, war: War, winnerId: string | null, reaso
     rel.summary = `Peace truce until ${world.year + 6} A.F.`;
   }
 
+  const fallbackSite =
+    getKingdomTerritories(world, defender.id)[0]?.settlementName ??
+    getKingdomTerritories(world, attacker.id)[0]?.settlementName ??
+    attacker.capitalName;
+
   addChronicle(world, {
     year: world.year,
     type: 'treaty',
     title: `Peace Ends the ${war.name}`,
     description: war.outcomeSummary ?? reason,
-    location: defender.capitalName,
-    kingdomIds: [attacker.id, defender.id],
+    location: treatySite ?? fallbackSite,
+    kingdomIds: [winnerId === attacker.id ? attacker.id : defender.id, attacker.id === winnerId ? defender.id : attacker.id],
     consequence: `6-year truce enacted; surviving legions stood down.`,
   });
 
   updateKingdomStatusFromWars(world);
 }
 
-function splitKingdomIndependence(world: WorldState, parent: Kingdom, rng: SeededRNG) {
+function splitKingdomIndependence(world: WorldState, parent: Kingdom, rng: SeededRNG): Kingdom | null {
   const owned = getKingdomTerritories(world, parent.id).filter((t) => t.id !== parent.capitalTerritoryId);
-  if (owned.length === 0) return;
+  if (owned.length === 0) return null;
 
   const breakaway = owned[owned.length - 1];
   const newId = `k_${world.kingdoms.length + 1}_${world.year}`;
@@ -217,8 +324,14 @@ function splitKingdomIndependence(world: WorldState, parent: Kingdom, rng: Seede
   breakaway.isCapital = true;
   breakaway.occupierId = null;
 
-  const transferredPop = Math.max(25000, Math.round(parent.population * 0.22));
-  parent.population = Math.max(40000, parent.population - transferredPop);
+  const transferredPop = Math.max(25000, Math.min(breakaway.population, Math.round(parent.population * 0.25)));
+  parent.population = Math.max(30000, parent.population - transferredPop);
+  breakaway.population = transferredPop;
+
+  const safeProvider: AIProviderId =
+    world.aiSettings.defaultProvider === 'openrouter' || world.aiSettings.defaultProvider === 'nvidia'
+      ? world.aiSettings.defaultProvider
+      : 'local';
 
   const rebelKingdom: Kingdom = {
     id: newId,
@@ -261,9 +374,9 @@ function splitKingdomIndependence(world: WorldState, parent: Kingdom, rng: Seede
       coal: 20,
     },
     military: {
-      infantry: Math.max(1800, Math.round(parent.military.infantry * 0.22)),
-      cavalry: Math.max(350, Math.round(parent.military.cavalry * 0.18)),
-      siege: 150,
+      infantry: Math.max(1500, Math.min(Math.round(transferredPop * 0.05), Math.round(parent.military.infantry * 0.22))),
+      cavalry: Math.max(300, Math.min(Math.round(transferredPop * 0.015), Math.round(parent.military.cavalry * 0.18))),
+      siege: 120,
       navy: breakaway.isCoastal ? 10 : 0,
       morale: 85,
       upkeep: 0,
@@ -290,16 +403,32 @@ function splitKingdomIndependence(world: WorldState, parent: Kingdom, rng: Seede
     corruption: 10,
     influence: 45,
     aiConfig: {
-      provider: world.aiSettings.defaultProvider,
+      provider: safeProvider,
       model: world.aiSettings.defaultModel,
-      enabled: world.aiSettings.defaultProvider !== 'local',
+      enabled: safeProvider !== 'local',
       lastDecisionYear: world.year,
+      lastDecisionStatus: 'executed',
       lastReasoning: 'Securing nascent sovereignty after breaking from former overlord.',
       lastActionSummary: 'Proclaimed independence',
+      lastOutcomeNote: `Independence declared in ${world.year} A.F.`,
+      pendingDecision: null,
+      decisionHistory: [
+        {
+          id: `dec_indep_${newId}_${world.year}`,
+          action: 'hold_steady',
+          edictTitle: 'Proclaimed independence',
+          reasoning: 'Securing nascent sovereignty after breaking from former overlord.',
+          issuedYear: world.year,
+          resolvedYear: world.year,
+          status: 'executed',
+          outcomeNote: `Seceded from ${parent.name} at ${breakaway.settlementName}.`,
+          source: 'local',
+        },
+      ],
     },
     blessedUntilYear: 0,
     cursedUntilYear: 0,
-    lastPopGrowthPct: 1.0,
+    lastPopGrowthPct: 0.8,
     lastTreasuryDelta: 60,
   };
 
@@ -319,6 +448,7 @@ function splitKingdomIndependence(world: WorldState, parent: Kingdom, rng: Seede
   }
 
   world.kingdoms.push(rebelKingdom);
+  syncKingdomCapitals(world);
 
   addChronicle(world, {
     year: world.year,
@@ -329,6 +459,23 @@ function splitKingdomIndependence(world: WorldState, parent: Kingdom, rng: Seede
     kingdomIds: [newId, parent.id],
     consequence: `New state formed with ${transferredPop.toLocaleString()} citizens.`,
   });
+
+  return rebelKingdom;
+}
+
+function expirePendingDecisionsForKingdom(k: Kingdom, currentYear: number): void {
+  if (!k.aiConfig.pendingDecision) return;
+  const pending = k.aiConfig.pendingDecision;
+  if (pending.expiresYear !== undefined && currentYear >= pending.expiresYear) {
+    const expired: AIDecisionRecord = {
+      ...pending,
+      status: 'expired',
+      resolvedYear: currentYear,
+      outcomeNote: `${pending.edictTitle} lapsed in ${currentYear} A.F. without ratification.`,
+    };
+    k.aiConfig.pendingDecision = null;
+    k.aiConfig.decisionHistory = [expired, ...(k.aiConfig.decisionHistory ?? [])].slice(0, 10);
+  }
 }
 
 export function stepSimulation(inputWorld: WorldState): WorldState {
@@ -337,9 +484,13 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
   world.year += 1;
   world.tickCount += 1;
 
+  syncKingdomCapitals(world);
+
   // 1. Update each active kingdom's economy, population, research, and stability
   for (const k of world.kingdoms) {
     if (k.status === 'collapsed') continue;
+
+    expirePendingDecisionsForKingdom(k, world.year);
 
     const owned = getKingdomTerritories(world, k.id);
     if (owned.length === 0) {
@@ -356,43 +507,32 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
       continue;
     }
 
-    // Reassign capital if lost
-    if (!owned.some((t) => t.id === k.capitalTerritoryId)) {
-      const newCap = owned[0];
-      newCap.isCapital = true;
-      k.capitalTerritoryId = newCap.id;
-      k.capitalName = newCap.settlementName;
-    }
-
     const ageInfo = getAgeInfo(k.techLevel);
     const blessed = k.blessedUntilYear >= world.year;
     const cursed = k.cursedUntilYear >= world.year;
-    const blessMult = blessed ? 1.25 : cursed ? 0.78 : 1.0;
+    const blessMult = blessed ? 1.2 : cursed ? 0.8 : 1.0;
 
-    // Carrying capacity & Food balance (sustainable across thousands of years)
-    const carryingCap = Math.max(
-      140000,
-      owned.length * 140000 * (1 + k.infrastructure.farms * 0.35 + k.disciplines.agriculture * 0.18 + k.techLevel * 0.15)
-    );
+    // Carrying capacity & Food balance (sustainable across thousands of years without explosive runaway)
+    const carryingCap = computeKingdomCarryingCapacity(world, k, owned);
     const foodProduced = Math.round(
-      (owned.reduce((acc, t) => acc + (t.terrain === 'fertile' ? 340 : t.terrain === 'plains' ? 250 : 170), 0) +
-        k.infrastructure.farms * 240) *
-        (1 + k.disciplines.agriculture * 0.14 + k.techLevel * 0.08) *
-        (world.config.climate === 'arid' ? 0.85 : world.config.climate === 'monsoon' ? 1.1 : 1.0) *
+      (owned.reduce((acc, t) => acc + (t.terrain === 'fertile' ? 320 : t.terrain === 'plains' ? 235 : 155), 0) +
+        k.infrastructure.farms * 180) *
+        (1 + k.disciplines.agriculture * 0.08 + k.techLevel * 0.04) *
+        (world.config.climate === 'arid' ? 0.85 : world.config.climate === 'monsoon' ? 1.08 : world.config.climate === 'glacial' ? 0.86 : 1.0) *
         blessMult
     );
-    const foodDemand = Math.max(120, Math.round(k.population / 340));
+    const foodDemand = Math.max(120, Math.round(k.population / 320));
     k.foodDemand = foodDemand;
-    k.food = Math.max(0, Math.min(25000, k.food + foodProduced - foodDemand));
-    const famine = k.food === 0 && foodProduced < foodDemand * 0.92;
+    k.food = Math.max(0, Math.min(20_000, k.food + foodProduced - foodDemand));
+    const famine = k.food === 0 && foodProduced < foodDemand * 0.95;
 
     // Resources extraction
     for (const t of owned) {
-      const amt = Math.round((8 + k.infrastructure.mines * 4 + t.development * 2) * blessMult);
+      const amt = Math.round((7 + k.infrastructure.mines * 3 + t.development * 1.5) * blessMult);
       k.resources[t.resource] += amt;
     }
     if (k.infrastructure.factories > 0) {
-      k.resources.iron += k.infrastructure.factories * 12;
+      k.resources.iron += k.infrastructure.factories * 10;
     }
 
     // Trade bonuses
@@ -402,21 +542,21 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
 
     // Tax & treasury
     const taxBase =
-      (k.population / 2200) *
+      (k.population / 2400) *
       (k.taxRate / 12) *
       ageInfo.economyMultiplier *
-      (1 + k.infrastructure.markets * 0.15 + k.infrastructure.ports * 0.12 + k.infrastructure.factories * 0.28 + activeTradeCount * 0.08);
+      (1 + k.infrastructure.markets * 0.12 + k.infrastructure.ports * 0.1 + k.infrastructure.factories * 0.22 + activeTradeCount * 0.07);
     const grossIncome = Math.round(taxBase * (1 - k.corruption / 180) * blessMult);
     const armyUpkeep = Math.round(
-      (k.military.infantry * 0.018 + k.military.cavalry * 0.04 + k.military.siege * 0.07 + k.military.navy * 1.4) *
-        (k.status === 'at_war' ? 1.35 : 1.0)
+      (k.military.infantry * 0.022 + k.military.cavalry * 0.048 + k.military.siege * 0.08 + k.military.navy * 1.5) *
+        (k.status === 'at_war' ? 1.4 : 1.0)
     );
     k.military.upkeep = armyUpkeep;
     const netDelta = grossIncome - armyUpkeep;
     k.lastTreasuryDelta = netDelta;
     k.treasury = Math.max(0, k.treasury + netDelta);
 
-    // If bankrupt while at war, morale drops
+    // If bankrupt while running deficit, morale & stability drop
     if (k.treasury === 0 && netDelta < 0) {
       k.military.morale = Math.max(25, k.military.morale - 6);
       k.stability = Math.max(10, k.stability - 4);
@@ -424,28 +564,44 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
       k.military.morale = Math.min(100, k.military.morale + 1);
     }
 
+    // Peacetime demobilization & manpower ceiling enforcement
+    const maxManpower = getMaxMilitaryManpower(k);
+    const totalTroops = getCurrentMilitaryPersonnel(k);
+    if (totalTroops > maxManpower || (k.status !== 'at_war' && totalTroops > k.population * 0.055) || (k.treasury === 0 && netDelta < 0)) {
+      const trimRate = totalTroops > maxManpower ? 0.12 : 0.04;
+      k.military.infantry = Math.max(800, Math.round(k.military.infantry * (1 - trimRate)));
+      k.military.cavalry = Math.max(150, Math.round(k.military.cavalry * (1 - trimRate)));
+      k.military.siege = Math.max(0, Math.round(k.military.siege * (1 - trimRate * 0.5)));
+    }
+
     // Population births / deaths / carrying-capacity logistics
-    const capRatio = k.population / carryingCap;
-    const logisticFactor = Math.max(-0.015, Math.min(1, 1 - capRatio * 0.85));
-    let growthRate = (0.012 + k.infrastructure.hospitals * 0.002 + k.disciplines.medicine * 0.001) * logisticFactor;
-    if (famine) growthRate -= 0.032;
-    if (k.status === 'at_war') growthRate -= 0.006;
-    if (blessed) growthRate += 0.008;
-    if (cursed) growthRate -= 0.012;
-    growthRate = Math.max(-0.05, Math.min(0.03, growthRate));
+    const capRatio = k.population / Math.max(1, carryingCap);
+    // Smooth logistic curve: positive below cap, 0 at cap, negative when overpopulated
+    const logisticFactor = Math.max(-0.6, Math.min(1, 1 - Math.pow(capRatio, 1.35)));
+    let growthRate =
+      (0.0055 + k.infrastructure.hospitals * 0.0008 + k.disciplines.medicine * 0.0004) * logisticFactor;
+    if (capRatio > 1.0) {
+      growthRate = Math.min(growthRate, -0.012 * (capRatio - 1));
+    }
+    if (famine) growthRate -= 0.028;
+    if (k.status === 'at_war') growthRate -= 0.005;
+    if (k.taxRate > 22) growthRate -= 0.004;
+    if (blessed) growthRate += 0.006;
+    if (cursed) growthRate -= 0.01;
+    growthRate = Math.max(-0.045, Math.min(0.018, growthRate));
 
     const prevPop = k.population;
-    k.population = Math.max(12000, Math.round(k.population * (1 + growthRate)));
+    k.population = Math.max(12_000, Math.round(k.population * (1 + growthRate)));
     k.lastPopGrowthPct = Math.round(((k.population - prevPop) / Math.max(1, prevPop)) * 1000) / 10;
 
     // Sync province populations proportionally
     const popFactor = k.population / Math.max(1, prevPop);
     for (const t of owned) {
-      t.population = Math.max(4000, Math.round(t.population * popFactor));
+      t.population = Math.max(4_000, Math.round(t.population * popFactor));
     }
 
     // Happiness & Stability
-    const taxPenalty = Math.max(0, k.taxRate - 18) * 1.2;
+    const taxPenalty = Math.max(0, k.taxRate - 18) * 1.25;
     const happinessTarget = Math.max(
       10,
       Math.min(
@@ -465,13 +621,13 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
     // Technology Research
     if (k.techLevel < 9) {
       const sciOutput = Math.round(
-        14 +
-          k.infrastructure.universities * 14 +
-          k.infrastructure.workshops * 5 +
-          k.urbanization * 0.35 +
-          (k.stability > 60 ? 5 : 0)
+        12 +
+          k.infrastructure.universities * 12 +
+          k.infrastructure.workshops * 4 +
+          k.urbanization * 0.3 +
+          (k.stability > 60 ? 4 : 0)
       );
-      k.techProgress += Math.max(4, Math.round(sciOutput * 0.42));
+      k.techProgress += Math.max(3, Math.round(sciOutput * 0.38));
       if (k.techProgress >= 100) {
         k.techLevel += 1;
         k.techProgress = k.techLevel >= 9 ? 100 : 0;
@@ -524,6 +680,29 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
     }
   }
 
+  // 1b. Cross-border war/famine refugee migration
+  for (const k of world.kingdoms) {
+    if (k.status === 'collapsed' || k.population < 40_000) continue;
+    if (k.happiness < 42 || k.food === 0) {
+      const neighbors = getNeighborKingdomIds(world, k.id)
+        .map((id) => world.kingdoms.find((km) => km.id === id))
+        .filter((km): km is Kingdom => Boolean(km && km.status === 'active' && km.happiness >= 60 && km.food > km.foodDemand));
+      if (neighbors.length > 0) {
+        const dest = rng.pick(neighbors);
+        const destCap = computeKingdomCarryingCapacity(world, dest);
+        if (dest.population < destCap * 0.95) {
+          const migrants = Math.min(4_500, Math.round(k.population * 0.004));
+          k.population -= migrants;
+          dest.population += migrants;
+          const kProvs = getKingdomTerritories(world, k.id);
+          const dProvs = getKingdomTerritories(world, dest.id);
+          if (kProvs[0]) kProvs[0].population = Math.max(4_000, kProvs[0].population - migrants);
+          if (dProvs[0]) dProvs[0].population += migrants;
+        }
+      }
+    }
+  }
+
   // 2. Age notable citizens
   for (const c of world.citizens) {
     if (!c.alive) continue;
@@ -531,7 +710,6 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
     if (c.age > 75 && rng.chance(0.24)) {
       c.alive = false;
       c.history.unshift({ year: world.year, text: `Passed away peacefully at age ${c.age}.` });
-      // Spawn heir if available
       if (c.heirName) {
         const k = world.kingdoms.find((km) => km.id === c.kingdomId && km.status !== 'collapsed');
         if (k) {
@@ -580,7 +758,7 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
     atk.military.infantry = Math.max(200, atk.military.infantry - atkCas);
     def.military.infantry = Math.max(200, def.military.infantry - defCas);
 
-    if (war.activeSiege && defTerr) {
+    if (war.activeSiege && defTerr && defTerr.ownerId === def.id) {
       war.activeSiege.daysElapsed += 30;
       if (ratio > 1.05) {
         war.activeSiege.fortIntegrity = Math.max(0, war.activeSiege.fortIntegrity - rng.int(18, 34));
@@ -591,18 +769,20 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
       }
 
       if (war.activeSiege.fortIntegrity <= 0) {
-        // Province falls!
+        const conqueredName = defTerr.settlementName;
         defTerr.ownerId = atk.id;
         defTerr.occupierId = null;
-        if (defTerr.isCapital) defTerr.isCapital = false;
+        defTerr.isCapital = false;
         war.attackerScore = Math.min(100, war.attackerScore + 25);
+
+        syncKingdomCapitals(world);
 
         addChronicle(world, {
           year: world.year,
           type: 'war',
-          title: `${defTerr.settlementName} Falls to ${atk.adjective} Forces`,
-          description: `After a grueling siege, ${atk.name} breached the walls of ${defTerr.settlementName}.`,
-          location: defTerr.settlementName,
+          title: `${conqueredName} Falls to ${atk.adjective} Forces`,
+          description: `After a grueling siege, ${atk.name} breached the walls of ${conqueredName}, wresting it from ${def.name}.`,
+          location: conqueredName,
           kingdomIds: [atk.id, def.id],
           consequence: `Province annexed by ${atk.name}.`,
         });
@@ -623,7 +803,6 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
       }
     }
 
-    // Peace resolution check
     const duration = world.year - war.startYear;
     if (war.status === 'active') {
       if (war.attackerScore >= 65) {
@@ -636,7 +815,7 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
     }
   }
 
-  // 4. Diplomatic Treaty Expiration & Drift
+  // 4. Diplomatic Treaty & Proposal Expiration
   for (const rel of world.relations) {
     if (rel.expiresYear && world.year >= rel.expiresYear) {
       rel.treaty = 'neutral';
@@ -645,7 +824,14 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
     }
   }
 
-  // 5. Natural Events & Unpredictability
+  for (const prop of world.proposals) {
+    if (prop.status === 'pending' && world.year - prop.year >= 4) {
+      prop.status = 'rejected';
+    }
+  }
+
+  // 5. Natural Events & Unpredictability (using verified owned territory locations)
+  syncKingdomCapitals(world);
   const eventProb =
     world.config.eventFrequency === 'cataclysmic'
       ? 0.42
@@ -655,70 +841,75 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
   const activeKingdoms = world.kingdoms.filter((k) => k.status !== 'collapsed');
   if (activeKingdoms.length > 0 && rng.chance(eventProb)) {
     const target = rng.pick(activeKingdoms);
-    const evKind = rng.pick(['drought', 'flood', 'plague', 'mineral_discovery', 'political_crisis'] as const);
-    if (evKind === 'drought') {
-      target.food = Math.max(0, Math.round(target.food * 0.55));
-      target.happiness = Math.max(15, target.happiness - 10);
-      addChronicle(world, {
-        year: world.year,
-        type: 'disaster',
-        title: `Severe Drought Across ${target.name}`,
-        description: `Scorched harvests in ${target.name} depleted royal granaries by nearly half.`,
-        location: target.capitalName,
-        kingdomIds: [target.id],
-        consequence: `Food reserves fell to ${target.food.toLocaleString()}.`,
-      });
-    } else if (evKind === 'plague') {
-      const mitigated = target.infrastructure.hospitals > 0 || target.disciplines.medicine >= 5;
-      const loss = mitigated ? 0.03 : 0.08;
-      target.population = Math.max(15000, Math.round(target.population * (1 - loss)));
-      target.stability = Math.max(10, target.stability - (mitigated ? 4 : 11));
-      addChronicle(world, {
-        year: world.year,
-        type: 'disaster',
-        title: `Fever Outbreak in ${target.capitalName}`,
-        description: mitigated
-          ? `Quarantine guilds and hospitals contained an outbreak in ${target.capitalName}.`
-          : `A virulent fever swept through ${target.name}, claiming thousands of citizens.`,
-        location: target.capitalName,
-        kingdomIds: [target.id],
-        consequence: `Population reduced by ${Math.round(loss * 100)}%.`,
-      });
-    } else if (evKind === 'mineral_discovery') {
-      target.resources.gold += 140;
-      target.treasury += 550;
-      addChronicle(world, {
-        year: world.year,
-        type: 'discovery',
-        title: `Rich Gold Vein Struck in ${target.name}`,
-        description: `Prospector guilds uncovered high-grade ore seams within ${target.name}.`,
-        location: target.capitalName,
-        kingdomIds: [target.id],
-        consequence: `+550 Treasury Gold & +140 Gold Ore.`,
-      });
-    } else if (evKind === 'flood') {
-      target.food = Math.max(0, target.food - 250);
-      target.treasury = Math.max(0, target.treasury - 180);
-      addChronicle(world, {
-        year: world.year,
-        type: 'disaster',
-        title: `River Flooding in ${target.name}`,
-        description: `Spring deluges washed out bridges and lowlands near ${target.capitalName}.`,
-        location: target.capitalName,
-        kingdomIds: [target.id],
-        consequence: `Emergency relief cost 180 Gold.`,
-      });
-    } else {
-      target.stability = Math.max(10, target.stability - 12);
-      addChronicle(world, {
-        year: world.year,
-        type: 'rebellion',
-        title: `Factional Intrigue in ${target.capitalName}`,
-        description: `Rival nobles challenged ${target.ruler.title} ${target.ruler.name}'s taxation edicts.`,
-        location: target.capitalName,
-        kingdomIds: [target.id],
-        consequence: `Stability dropped to ${target.stability}%.`,
-      });
+    const owned = getKingdomTerritories(world, target.id);
+    if (owned.length > 0) {
+      const capSite = owned.find((t) => t.id === target.capitalTerritoryId)?.settlementName ?? owned[0].settlementName;
+      const regionalSite = rng.pick(owned).settlementName;
+      const evKind = rng.pick(['drought', 'flood', 'plague', 'mineral_discovery', 'political_crisis'] as const);
+      if (evKind === 'drought') {
+        target.food = Math.max(0, Math.round(target.food * 0.55));
+        target.happiness = Math.max(15, target.happiness - 10);
+        addChronicle(world, {
+          year: world.year,
+          type: 'disaster',
+          title: `Severe Drought Across ${target.name}`,
+          description: `Scorched harvests around ${regionalSite} in ${target.name} depleted royal granaries by nearly half.`,
+          location: regionalSite,
+          kingdomIds: [target.id],
+          consequence: `Food reserves fell to ${target.food.toLocaleString()}.`,
+        });
+      } else if (evKind === 'plague') {
+        const mitigated = target.infrastructure.hospitals > 0 || target.disciplines.medicine >= 5;
+        const loss = mitigated ? 0.03 : 0.07;
+        target.population = Math.max(15_000, Math.round(target.population * (1 - loss)));
+        target.stability = Math.max(10, target.stability - (mitigated ? 4 : 11));
+        addChronicle(world, {
+          year: world.year,
+          type: 'disaster',
+          title: `Fever Outbreak in ${capSite}`,
+          description: mitigated
+            ? `Quarantine guilds and hospitals contained an outbreak in ${capSite}.`
+            : `A virulent fever swept through ${capSite} and nearby settlements in ${target.name}.`,
+          location: capSite,
+          kingdomIds: [target.id],
+          consequence: `Population reduced by ${Math.round(loss * 100)}%.`,
+        });
+      } else if (evKind === 'mineral_discovery') {
+        target.resources.gold += 140;
+        target.treasury += 550;
+        addChronicle(world, {
+          year: world.year,
+          type: 'discovery',
+          title: `Rich Gold Vein Struck Near ${regionalSite}`,
+          description: `Prospector guilds in ${target.name} uncovered high-grade ore seams outside ${regionalSite}.`,
+          location: regionalSite,
+          kingdomIds: [target.id],
+          consequence: `+550 Treasury Gold & +140 Gold Ore.`,
+        });
+      } else if (evKind === 'flood') {
+        target.food = Math.max(0, target.food - 250);
+        target.treasury = Math.max(0, target.treasury - 180);
+        addChronicle(world, {
+          year: world.year,
+          type: 'disaster',
+          title: `River Flooding in ${regionalSite}`,
+          description: `Spring deluges washed out bridges and lowlands near ${regionalSite} within ${target.name}.`,
+          location: regionalSite,
+          kingdomIds: [target.id],
+          consequence: `Emergency relief cost 180 Gold.`,
+        });
+      } else {
+        target.stability = Math.max(10, target.stability - 12);
+        addChronicle(world, {
+          year: world.year,
+          type: 'rebellion',
+          title: `Factional Intrigue in ${capSite}`,
+          description: `Rival nobles in ${target.name} challenged ${target.ruler.title} ${target.ruler.name}'s taxation edicts.`,
+          location: capSite,
+          kingdomIds: [target.id],
+          consequence: `Stability dropped to ${target.stability}%.`,
+        });
+      }
     }
   }
 
@@ -726,6 +917,66 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
   world.rngState = rng.getState();
   world.updatedAt = new Date().toISOString();
   return world;
+}
+
+export function resolveTargetKingdom(world: WorldState, actor: Kingdom, rawTarget?: string): Kingdom | undefined {
+  if (!rawTarget) return undefined;
+  const clean = rawTarget.trim().toLowerCase();
+  if (!clean) return undefined;
+
+  return world.kingdoms.find((km) => {
+    if (km.id === actor.id || km.status === 'collapsed') return false;
+    return (
+      km.id.toLowerCase() === clean ||
+      km.name.toLowerCase() === clean ||
+      km.adjective.toLowerCase() === clean ||
+      km.capitalName.toLowerCase() === clean
+    );
+  });
+}
+
+export function canDeclareWar(
+  world: WorldState,
+  attacker: Kingdom,
+  defender: Kingdom
+): { allowed: boolean; reason?: string } {
+  if (attacker.id === defender.id) {
+    return { allowed: false, reason: 'Cannot declare war on self.' };
+  }
+  if (attacker.status === 'collapsed' || defender.status === 'collapsed') {
+    return { allowed: false, reason: 'Collapsed kingdom cannot engage in war.' };
+  }
+  const activeWithTarget = world.wars.some(
+    (w) =>
+      w.status === 'active' &&
+      ((w.attackerId === attacker.id && w.defenderId === defender.id) ||
+        (w.attackerId === defender.id && w.defenderId === attacker.id))
+  );
+  if (activeWithTarget) {
+    return { allowed: false, reason: `Already at war with ${defender.name}.` };
+  }
+  const activeWarCount = world.wars.filter(
+    (w) => w.status === 'active' && (w.attackerId === attacker.id || w.defenderId === attacker.id)
+  ).length;
+  if (activeWarCount >= 2) {
+    return { allowed: false, reason: 'Already engaged in two active campaigns.' };
+  }
+  const rel = getRelation(world, attacker.id, defender.id);
+  if (rel && (rel.treaty === 'truce' || rel.treaty === 'alliance' || rel.treaty === 'non_aggression' || rel.treaty === 'vassal')) {
+    return { allowed: false, reason: `Blocked by active ${rel.treaty} treaty with ${defender.name}.` };
+  }
+  if (attacker.treasury < 250) {
+    return { allowed: false, reason: 'Insufficient treasury (< 250g) to mobilize a campaign.' };
+  }
+  if (attacker.stability < 35) {
+    return { allowed: false, reason: 'Domestic stability too low (< 35%) for offensive war.' };
+  }
+  const myPower = getTotalMilitaryPower(attacker);
+  const theirPower = getTotalMilitaryPower(defender);
+  if (myPower < theirPower * 0.65) {
+    return { allowed: false, reason: `Insufficient military parity against ${defender.name}.` };
+  }
+  return { allowed: true };
 }
 
 export function generateFallbackDecision(world: WorldState, kingdomId: string): AIDecision {
@@ -747,7 +998,7 @@ export function generateFallbackDecision(world: WorldState, kingdomId: string): 
     .filter((km): km is Kingdom => Boolean(km && km.status !== 'collapsed'));
 
   // 1. Survival: Famine or severe instability
-  if (k.food < k.foodDemand * 1.1 && k.treasury >= INFRASTRUCTURE_INFO.farms.goldCost) {
+  if (k.food < k.foodDemand * 1.15 && k.treasury >= INFRASTRUCTURE_INFO.farms.goldCost) {
     return {
       action: 'boost_agriculture',
       buildingType: 'farms',
@@ -776,7 +1027,8 @@ export function generateFallbackDecision(world: WorldState, kingdomId: string): 
         edictTitle: 'Dispatch Peace Envoys',
       };
     }
-    if (k.treasury >= 350) {
+    const maxManpower = getMaxMilitaryManpower(k);
+    if (k.treasury >= 350 && getCurrentMilitaryPersonnel(k) + 1800 <= maxManpower) {
       return {
         action: 'recruit_troops',
         reasoning: 'Reinforcing frontline legions to secure victory in the ongoing campaign.',
@@ -785,15 +1037,15 @@ export function generateFallbackDecision(world: WorldState, kingdomId: string): 
     }
   }
 
-  // 3. Personality-driven strategy
+  // 3. Personality-driven strategy (strictly pre-validated so campaigns become real wars)
   const p = k.ruler.personality;
-  if ((p === 'militaristic' || p === 'expansionist' || p === 'ambitious') && !activeWar && neighbors.length > 0) {
+  if ((p === 'militaristic' || p === 'expansionist' || p === 'ambitious' || p === 'opportunistic') && !activeWar && neighbors.length > 0) {
     const myPower = getTotalMilitaryPower(k);
     const rival = neighbors.find((n) => {
-      const rel = getRelation(world, k.id, n.id);
-      return rel && rel.treaty !== 'alliance' && rel.treaty !== 'truce' && myPower > getTotalMilitaryPower(n) * 0.95;
+      const check = canDeclareWar(world, k, n);
+      return check.allowed && myPower >= getTotalMilitaryPower(n) * 0.85;
     });
-    if (rival && k.treasury >= 400 && k.stability >= 55 && rng.chance(0.55)) {
+    if (rival && k.treasury >= 380 && k.stability >= 50 && rng.chance(0.58)) {
       return {
         action: 'declare_war',
         targetKingdomId: rival.id,
@@ -860,7 +1112,8 @@ export function generateFallbackDecision(world: WorldState, kingdomId: string): 
 export function validateAndExecuteAIDecision(
   inputWorld: WorldState,
   kingdomId: string,
-  rawDecision: AIDecision
+  rawDecision: AIDecision,
+  source: AIProviderId = 'local'
 ): { world: WorldState; executed: AIDecision; valid: boolean } {
   const world = cloneWorld(inputWorld);
   const k = world.kingdoms.find((item) => item.id === kingdomId);
@@ -868,47 +1121,67 @@ export function validateAndExecuteAIDecision(
     return { world, executed: rawDecision, valid: false };
   }
 
-  const execAction = (decision: AIDecision): boolean => {
+  expirePendingDecisionsForKingdom(k, world.year);
+
+  const execAction = (decision: AIDecision): { ok: boolean; note: string; pending?: boolean; targetName?: string; resolvedTargetId?: string } => {
     switch (decision.action) {
       case 'construct_building':
       case 'improve_infrastructure':
       case 'boost_agriculture': {
         const b: InfrastructureType = decision.buildingType ?? (decision.action === 'boost_agriculture' ? 'farms' : 'roads');
         const info = INFRASTRUCTURE_INFO[b];
-        if (!info || k.techLevel < info.minAge || k.treasury < info.goldCost) return false;
+        if (!info || k.techLevel < info.minAge || k.treasury < info.goldCost) {
+          return { ok: false, note: `Cannot construct ${b}: insufficient age or treasury.` };
+        }
+        if (b === 'ports' && !getKingdomTerritories(world, k.id).some((t) => t.isCoastal)) {
+          return { ok: false, note: 'Cannot build port in a landlocked realm.' };
+        }
         k.treasury -= info.goldCost;
         k.infrastructure[b] += 1;
         if (b === 'farms') k.food += 220;
-        return true;
+        return { ok: true, note: `Built ${info.label} (-${info.goldCost}g).` };
       }
       case 'change_taxation': {
         const rate = Math.max(5, Math.min(30, Math.round(decision.taxRate ?? k.taxRate)));
         k.taxRate = rate;
-        return true;
+        return { ok: true, note: `Kingdom tax rate set to ${rate}%.` };
       }
       case 'recruit_troops': {
         const cost = 320;
-        if (k.treasury < cost || k.population < 25000) return false;
+        const maxManpower = getMaxMilitaryManpower(k);
+        const currentTroops = getCurrentMilitaryPersonnel(k);
+        if (k.treasury < cost || k.population < 25_000) {
+          return { ok: false, note: 'Insufficient treasury or population for troop levy.' };
+        }
+        if (currentTroops + 600 > maxManpower) {
+          return { ok: false, note: `Manpower ceiling reached (${maxManpower.toLocaleString()} max personnel).` };
+        }
+        const headroom = maxManpower - currentTroops;
+        const addInf = Math.min(1600, Math.max(400, Math.round(headroom * 0.7)));
+        const addCav = Math.min(400, Math.max(0, headroom - addInf));
+        const addSiege = k.techLevel >= 3 ? Math.min(150, Math.max(0, headroom - addInf - addCav)) : 0;
         k.treasury -= cost;
-        k.military.infantry += 1600;
-        k.military.cavalry += 400;
-        if (k.techLevel >= 3) k.military.siege += 150;
-        return true;
+        k.military.infantry += addInf;
+        k.military.cavalry += addCav;
+        k.military.siege += addSiege;
+        return { ok: true, note: `Raised ${(addInf + addCav + addSiege).toLocaleString()} troops (-${cost}g).` };
       }
       case 'research_tech': {
         const disc = decision.discipline ?? 'science';
         k.techProgress = Math.min(99, k.techProgress + 18);
         k.activeResearch = DISCIPLINE_TOPICS[disc][Math.min(5, Math.floor(k.techLevel / 2))];
-        return true;
+        return { ok: true, note: `Advanced ${disc} research (+18% era progress).` };
       }
       case 'establish_trade':
       case 'negotiate_alliance': {
-        const target = world.kingdoms.find((km) => km.id === decision.targetKingdomId && km.id !== k.id && km.status !== 'collapsed');
-        if (!target) return false;
+        const target = resolveTargetKingdom(world, k, decision.targetKingdomId);
+        if (!target) return { ok: false, note: 'Target kingdom unavailable.' };
         const rel = getRelation(world, k.id, target.id);
-        if (!rel || rel.score < -40) return false;
+        if (!rel || rel.score < -40) return { ok: false, note: `Relations with ${target.name} too hostile.` };
+        if (world.wars.some((w) => w.status === 'active' && ((w.attackerId === k.id && w.defenderId === target.id) || (w.attackerId === target.id && w.defenderId === k.id)))) {
+          return { ok: false, note: `Cannot sign treaty while at war with ${target.name}.` };
+        }
         const treaty: TreatyType = decision.action === 'negotiate_alliance' ? 'alliance' : 'trade';
-        // Create proposal for Diplomacy screen or ratify if cordial
         if (rel.score >= 15) {
           rel.treaty = treaty;
           rel.expiresYear = world.year + 15;
@@ -923,52 +1196,87 @@ export function validateAndExecuteAIDecision(
             kingdomIds: [k.id, target.id],
             consequence: `Relations improved (+18); commerce boosted.`,
           });
-        } else {
-          const proposal: DiplomaticProposal = {
-            id: `prop_${world.year}_${k.id}_${target.id}`,
-            fromKingdomId: k.id,
-            toKingdomId: target.id,
-            proposedTreaty: treaty,
-            title: `Charter of ${k.capitalName}`,
-            terms: `Proposes a 15-year ${treaty} treaty between ${k.name} and ${target.name}.`,
-            year: world.year,
-            status: 'pending',
+          return {
+            ok: true,
+            note: `Ratified ${treaty} treaty with ${target.name} until ${rel.expiresYear} A.F.`,
+            targetName: target.name,
+            resolvedTargetId: target.id,
           };
-          world.proposals.unshift(proposal);
         }
-        return true;
+        const dupPending = world.proposals.some(
+          (p) => p.status === 'pending' && p.fromKingdomId === k.id && p.toKingdomId === target.id
+        );
+        if (dupPending) {
+          return { ok: false, note: `Envoy to ${target.name} already awaiting reply.` };
+        }
+        const proposal: DiplomaticProposal = {
+          id: `prop_${world.year}_${k.id}_${target.id}`,
+          fromKingdomId: k.id,
+          toKingdomId: target.id,
+          proposedTreaty: treaty,
+          title: `Charter of ${k.capitalName}`,
+          terms: `Proposes a 15-year ${treaty} treaty between ${k.name} and ${target.name}.`,
+          year: world.year,
+          status: 'pending',
+        };
+        world.proposals.unshift(proposal);
+        return {
+          ok: true,
+          pending: true,
+          note: `Envoy dispatched to ${target.name}; awaiting treaty response.`,
+          targetName: target.name,
+          resolvedTargetId: target.id,
+        };
       }
       case 'declare_war': {
-        const target = world.kingdoms.find((km) => km.id === decision.targetKingdomId && km.id !== k.id && km.status !== 'collapsed');
-        if (!target) return false;
-        const rel = getRelation(world, k.id, target.id);
-        if (rel && (rel.treaty === 'truce' || rel.treaty === 'alliance')) return false;
-        return Boolean(createWarBetween(world, k, target, 'contested border claims'));
+        const target = resolveTargetKingdom(world, k, decision.targetKingdomId);
+        if (!target) {
+          return { ok: false, note: 'Campaign rejected: target kingdom could not be resolved.' };
+        }
+        const check = canDeclareWar(world, k, target);
+        if (!check.allowed) {
+          return { ok: false, note: check.reason ?? 'Campaign rejected by strategic constraints.' };
+        }
+        const war = createWarBetween(world, k, target, 'contested border claims');
+        if (!war) {
+          return { ok: false, note: 'Campaign rejected: no valid siege front.' };
+        }
+        return {
+          ok: true,
+          note: `War declared against ${target.name}; siege opened at ${war.activeSiege?.territoryName ?? target.capitalName}.`,
+          targetName: target.name,
+          resolvedTargetId: target.id,
+        };
       }
       case 'demand_territory': {
-        const target = world.kingdoms.find((km) => km.id === decision.targetKingdomId && km.id !== k.id && km.status !== 'collapsed');
-        if (!target) return false;
+        const target = resolveTargetKingdom(world, k, decision.targetKingdomId);
+        if (!target) return { ok: false, note: 'Target kingdom unavailable.' };
         const rel = getRelation(world, k.id, target.id);
         if (rel) {
           rel.score = Math.max(-100, rel.score - 22);
           rel.treaty = 'rivalry';
         }
-        return true;
+        return {
+          ok: true,
+          note: `Issued territorial ultimatum to ${target.name}; rivalry declared.`,
+          targetName: target.name,
+          resolvedTargetId: target.id,
+        };
       }
       case 'offer_peace': {
         const war = world.wars.find(
           (w) => w.status === 'active' && (w.attackerId === k.id || w.defenderId === k.id)
         );
-        if (!war) return false;
+        if (!war) return { ok: false, note: 'No active war to conclude.' };
         concludeWar(world, war, null, 'Negotiated diplomatic settlement');
-        return true;
+        return { ok: true, note: `Negotiated peace ending ${war.name}.` };
       }
       case 'suppress_rebellion': {
-        if (k.treasury < 200) return false;
+        if (k.treasury < 200) return { ok: false, note: 'Insufficient treasury (< 200g) for pacification.' };
         k.treasury -= 200;
         k.stability = Math.min(100, k.stability + 15);
         k.happiness = Math.min(100, k.happiness + 8);
-        return true;
+        return { ok: true, note: 'Crown marshals restored order (+15% Stability, -200g).' };
       }
       case 'expand_settlements': {
         const owned = getKingdomTerritories(world, k.id);
@@ -980,40 +1288,95 @@ export function validateAndExecuteAIDecision(
           k.treasury -= 400;
           unclaimed.ownerId = k.id;
           k.population += unclaimed.population;
-          return true;
+          return { ok: true, note: `Colonized ${unclaimed.settlementName} (-400g).` };
         }
         if (owned[0] && k.treasury >= 350) {
           k.treasury -= 350;
           owned[0].development = Math.min(10, owned[0].development + 1);
           k.urbanization = Math.min(85, k.urbanization + 2);
-          return true;
+          return { ok: true, note: `Expanded urban charter in ${owned[0].settlementName} (-350g).` };
         }
-        return false;
+        return { ok: false, note: 'Insufficient treasury for settlement expansion.' };
       }
       case 'hold_steady':
-        return true;
+        return { ok: true, note: 'Maintained steady royal administration.' };
       default:
-        return false;
+        return { ok: false, note: 'Unrecognized decree action.' };
     }
   };
 
   let usedDecision = rawDecision;
-  let valid = execAction(rawDecision);
-  if (!valid) {
+  let result = execAction(rawDecision);
+  const historyAdditions: AIDecisionRecord[] = [];
+  let effectiveSource: AIProviderId = source;
+
+  if (!result.ok) {
+    // Log the rejected proposal explicitly so stale/invalid campaigns are never misrepresented as executed
+    historyAdditions.push({
+      id: `dec_rej_${k.id}_${world.year}_${(k.aiConfig.decisionHistory?.length ?? 0) + 1}`,
+      action: rawDecision.action,
+      edictTitle: rawDecision.edictTitle,
+      reasoning: rawDecision.reasoning,
+      targetKingdomId: rawDecision.targetKingdomId,
+      buildingType: rawDecision.buildingType,
+      taxRate: rawDecision.taxRate,
+      discipline: rawDecision.discipline,
+      issuedYear: world.year,
+      resolvedYear: world.year,
+      status: 'rejected',
+      outcomeNote: result.note,
+      source,
+    });
+
     usedDecision = generateFallbackDecision(world, kingdomId);
-    valid = execAction(usedDecision);
+    effectiveSource = 'local';
+    result = execAction(usedDecision);
+  }
+
+  const finalStatus = result.pending ? 'pending' : result.ok ? 'executed' : 'rejected';
+  const finalRecord: AIDecisionRecord = {
+    id: `dec_${k.id}_${world.year}_${(k.aiConfig.decisionHistory?.length ?? 0) + historyAdditions.length + 1}`,
+    action: usedDecision.action,
+    edictTitle: usedDecision.edictTitle,
+    reasoning: usedDecision.reasoning,
+    targetKingdomId: result.resolvedTargetId ?? usedDecision.targetKingdomId,
+    targetKingdomName: result.targetName,
+    buildingType: usedDecision.buildingType,
+    taxRate: usedDecision.taxRate,
+    discipline: usedDecision.discipline,
+    issuedYear: world.year,
+    resolvedYear: finalStatus === 'pending' ? undefined : world.year,
+    expiresYear: finalStatus === 'pending' ? world.year + 4 : undefined,
+    status: finalStatus,
+    outcomeNote: result.note,
+    source: effectiveSource,
+  };
+
+  if (finalStatus === 'pending') {
+    k.aiConfig.pendingDecision = finalRecord;
+  } else {
+    k.aiConfig.pendingDecision = null;
   }
 
   k.aiConfig.lastDecisionYear = world.year;
+  k.aiConfig.lastDecisionStatus = finalStatus;
   k.aiConfig.lastReasoning = usedDecision.reasoning;
   k.aiConfig.lastActionSummary = usedDecision.edictTitle;
+  k.aiConfig.lastOutcomeNote = result.note;
+  k.aiConfig.decisionHistory = [
+    finalRecord,
+    ...historyAdditions,
+    ...(k.aiConfig.decisionHistory ?? []),
+  ].slice(0, 10);
+
   k.ruler.memories = [
-    `Year ${world.year}: ${usedDecision.edictTitle}`,
+    `Year ${world.year}: ${usedDecision.edictTitle} (${finalStatus})`,
     ...k.ruler.memories.slice(0, 4),
   ];
 
+  updateKingdomStatusFromWars(world);
   world.updatedAt = new Date().toISOString();
-  return { world, executed: usedDecision, valid };
+  return { world, executed: usedDecision, valid: result.ok };
 }
 
 export function applyGodIntervention(inputWorld: WorldState, payload: GodInterventionPayload): WorldState {
@@ -1025,7 +1388,7 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
 
   switch (payload.type) {
     case 'bless': {
-      if (!target) break;
+      if (!target || target.status === 'collapsed') break;
       target.blessedUntilYear = world.year + 5;
       target.cursedUntilYear = 0;
       target.stability = Math.min(100, target.stability + 20);
@@ -1043,7 +1406,7 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       break;
     }
     case 'curse': {
-      if (!target) break;
+      if (!target || target.status === 'collapsed') break;
       target.cursedUntilYear = world.year + 5;
       target.blessedUntilYear = 0;
       target.stability = Math.max(5, target.stability - 24);
@@ -1061,7 +1424,7 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       break;
     }
     case 'add_gold': {
-      if (!target) break;
+      if (!target || target.status === 'collapsed') break;
       const delta = payload.amount ?? 1500;
       target.treasury = Math.max(0, target.treasury + delta);
       addChronicle(world, {
@@ -1076,7 +1439,7 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       break;
     }
     case 'add_food': {
-      if (!target) break;
+      if (!target || target.status === 'collapsed') break;
       const delta = payload.amount ?? 1200;
       target.food = Math.max(0, target.food + delta);
       addChronicle(world, {
@@ -1092,11 +1455,11 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
     }
     case 'add_population':
     case 'reduce_population': {
-      if (!target) break;
+      if (!target || target.status === 'collapsed') break;
       const mult = payload.type === 'add_population' ? 1.2 : 0.8;
-      target.population = Math.max(15000, Math.round(target.population * mult));
+      target.population = Math.max(15_000, Math.round(target.population * mult));
       for (const t of getKingdomTerritories(world, target.id)) {
-        t.population = Math.max(4000, Math.round(t.population * mult));
+        t.population = Math.max(4_000, Math.round(t.population * mult));
       }
       addChronicle(world, {
         year: world.year,
@@ -1110,12 +1473,15 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       break;
     }
     case 'natural_disaster': {
-      if (!target) break;
+      if (!target || target.status === 'collapsed') break;
       const kind = payload.disasterKind ?? 'earthquake';
       target.food = Math.max(0, Math.round(target.food * 0.65));
       target.treasury = Math.max(0, Math.round(target.treasury * 0.8));
       target.stability = Math.max(8, target.stability - 16);
-      target.population = Math.max(15000, Math.round(target.population * 0.94));
+      target.population = Math.max(15_000, Math.round(target.population * 0.94));
+      for (const t of getKingdomTerritories(world, target.id)) {
+        t.population = Math.max(4_000, Math.round(t.population * 0.94));
+      }
       addChronicle(world, {
         year: world.year,
         type: 'disaster',
@@ -1128,7 +1494,7 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       break;
     }
     case 'spawn_hero': {
-      if (!target) break;
+      if (!target || target.status === 'collapsed') break;
       const role: CitizenRole = payload.heroRole ?? 'General';
       const names = ['Aurelia Thorne', 'Cassian Vance', 'Soren Valen', 'Nadia Al-Zahar', 'Kaelen Ironfoot'];
       const heroName = rng.pick(names);
@@ -1169,7 +1535,7 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       break;
     }
     case 'influence_ruler': {
-      if (!target) break;
+      if (!target || target.status === 'collapsed') break;
       target.ruler.personality = payload.personality ?? 'ambitious';
       target.ruler.objectives = [
         `Pursue a ${target.ruler.personality} grand strategy`,
@@ -1187,15 +1553,16 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       break;
     }
     case 'diplomatic_incident': {
-      if (!target) break;
+      if (!target || target.status === 'collapsed') break;
       const other = payload.secondaryKingdomId
-        ? world.kingdoms.find((k) => k.id === payload.secondaryKingdomId && k.id !== target.id)
+        ? world.kingdoms.find((k) => k.id === payload.secondaryKingdomId && k.id !== target.id && k.status !== 'collapsed')
         : world.kingdoms.find((k) => k.id !== target.id && k.status !== 'collapsed');
       if (!other) break;
       const rel = getRelation(world, target.id, other.id);
       if (rel) {
         rel.score = Math.max(-100, rel.score - 45);
         rel.treaty = 'rivalry';
+        rel.expiresYear = null;
         rel.summary = `Deep diplomatic rupture following the ${world.year} envoy incident.`;
       }
       addChronicle(world, {
@@ -1210,7 +1577,7 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       break;
     }
     case 'trigger_rebellion': {
-      if (!target) break;
+      if (!target || target.status === 'collapsed') break;
       target.stability = Math.max(8, target.stability - 35);
       target.happiness = Math.max(10, target.happiness - 25);
       const owned = getKingdomTerritories(world, target.id);
@@ -1230,7 +1597,7 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       break;
     }
     case 'start_war': {
-      if (!target) break;
+      if (!target || target.status === 'collapsed') break;
       const defender = payload.secondaryKingdomId
         ? world.kingdoms.find((k) => k.id === payload.secondaryKingdomId && k.id !== target.id && k.status !== 'collapsed')
         : world.kingdoms.find((k) => k.id !== target.id && k.status !== 'collapsed');
@@ -1249,9 +1616,12 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       break;
     }
     case 'advance_tech': {
-      if (!target || target.techLevel >= 9) break;
+      if (!target || target.status === 'collapsed' || target.techLevel >= 9) break;
       target.techLevel += 1;
       target.techProgress = 0;
+      const disc = rng.pick<TechDiscipline>(['agriculture', 'engineering', 'medicine', 'military', 'science']);
+      target.disciplines[disc] = Math.min(9, target.disciplines[disc] + 1);
+      target.activeResearch = rng.pick(DISCIPLINE_TOPICS[disc]);
       const age = getAgeInfo(target.techLevel);
       addChronicle(world, {
         year: world.year,
@@ -1265,7 +1635,7 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       break;
     }
     case 'change_government': {
-      if (!target) break;
+      if (!target || target.status === 'collapsed') break;
       const nextGov = payload.government ?? 'Republic';
       target.government = nextGov;
       target.stability = Math.max(20, target.stability - 8);
@@ -1284,22 +1654,24 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       const terr = payload.territoryId
         ? world.territories.find((t) => t.id === payload.territoryId)
         : world.territories.find((t) => t.ownerId !== target?.id && !t.isCapital);
-      if (!target || !terr) break;
+      if (!target || target.status === 'collapsed' || !terr || terr.ownerId === target.id) break;
       const prevOwner = world.kingdoms.find((k) => k.id === terr.ownerId);
       terr.ownerId = target.id;
+      terr.occupierId = null;
       terr.isCapital = false;
       target.population += terr.population;
       if (prevOwner) {
-        prevOwner.population = Math.max(15000, prevOwner.population - terr.population);
+        prevOwner.population = Math.max(15_000, prevOwner.population - terr.population);
       }
+      syncKingdomCapitals(world);
       addChronicle(world, {
         year: world.year,
         type: 'god_mode',
         title: `Borders Redrawn Around ${terr.settlementName}`,
-        description: `${terr.settlementName} was ceded to ${target.name}.`,
+        description: `${terr.settlementName} was ceded${prevOwner ? ` from ${prevOwner.name}` : ''} to ${target.name}.`,
         location: terr.settlementName,
         kingdomIds: prevOwner ? [target.id, prevOwner.id] : [target.id],
-        consequence: `Province sovereignty transferred.`,
+        consequence: `Province sovereignty transferred to ${target.name}.`,
       });
       break;
     }
@@ -1312,8 +1684,13 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       const prevOwner = prevId ? world.kingdoms.find((k) => k.id === prevId) : null;
       const newId = `k_${world.kingdoms.length + 1}_${world.year}`;
       candidate.ownerId = newId;
+      candidate.occupierId = null;
       candidate.isCapital = true;
       const newName = `Sovereignty of ${candidate.settlementName}`;
+      const safeProvider: AIProviderId =
+        world.aiSettings.defaultProvider === 'openrouter' || world.aiSettings.defaultProvider === 'nvidia'
+          ? world.aiSettings.defaultProvider
+          : 'local';
       const newKingdom: Kingdom = {
         id: newId,
         name: newName,
@@ -1339,14 +1716,14 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
           memories: [`Founded in ${world.year} A.F.`],
           legitimacy: 90,
         },
-        population: Math.max(85000, candidate.population),
+        population: Math.max(65_000, candidate.population),
         urbanization: 24,
         treasury: 1800,
         taxRate: 13,
         food: 1200,
         foodDemand: 350,
         resources: { grain: 200, iron: 120, gold: 80, timber: 160, stone: 140, spices: 60, coal: 40 },
-        military: { infantry: 5500, cavalry: 1400, siege: 300, navy: candidate.isCoastal ? 15 : 0, morale: 86, upkeep: 120, generalName: 'General Vance' },
+        military: { infantry: 4200, cavalry: 1100, siege: 250, navy: candidate.isCoastal ? 15 : 0, morale: 86, upkeep: 120, generalName: 'General Vance' },
         infrastructure: { farms: 2, roads: 1, markets: 1, mines: 1, fortifications: 1, workshops: 0, ports: candidate.isCoastal ? 1 : 0, universities: 0, hospitals: 0, factories: 0 },
         techLevel: world.config.startingTechLevel,
         techProgress: 20,
@@ -1357,20 +1734,36 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
         corruption: 8,
         influence: 55,
         aiConfig: {
-          provider: world.aiSettings.defaultProvider,
+          provider: safeProvider,
           model: world.aiSettings.defaultModel,
-          enabled: world.aiSettings.defaultProvider !== 'local',
+          enabled: safeProvider !== 'local',
           lastDecisionYear: world.year,
+          lastDecisionStatus: 'executed',
           lastReasoning: 'Consolidating newly founded realm.',
           lastActionSummary: 'Realm Founded',
+          lastOutcomeNote: `Founded in ${world.year} A.F.`,
+          pendingDecision: null,
+          decisionHistory: [
+            {
+              id: `dec_found_${newId}_${world.year}`,
+              action: 'hold_steady',
+              edictTitle: 'Realm Founded',
+              reasoning: 'Consolidating newly founded realm.',
+              issuedYear: world.year,
+              resolvedYear: world.year,
+              status: 'executed',
+              outcomeNote: `Sovereignty proclaimed at ${candidate.settlementName}.`,
+              source: 'local',
+            },
+          ],
         },
         blessedUntilYear: 0,
         cursedUntilYear: 0,
-        lastPopGrowthPct: 1.5,
+        lastPopGrowthPct: 0.8,
         lastTreasuryDelta: 110,
       };
       if (prevOwner) {
-        prevOwner.population = Math.max(20000, prevOwner.population - candidate.population);
+        prevOwner.population = Math.max(20_000, prevOwner.population - candidate.population);
       }
       for (const other of world.kingdoms) {
         world.relations.push({
@@ -1384,6 +1777,7 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
         });
       }
       world.kingdoms.push(newKingdom);
+      syncKingdomCapitals(world);
       addChronicle(world, {
         year: world.year,
         type: 'founding',
@@ -1396,23 +1790,25 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       break;
     }
     case 'destroy_kingdom': {
-      if (!target) break;
-      target.status = 'collapsed';
-      for (const t of getKingdomTerritories(world, target.id)) {
-        t.ownerId = null;
-        t.isCapital = false;
-      }
+      if (!target || target.status === 'collapsed') break;
+      const capSite = target.capitalName;
       for (const w of world.wars) {
         if (w.status === 'active' && (w.attackerId === target.id || w.defenderId === target.id)) {
           concludeWar(world, w, null, `${target.name} collapsed`);
         }
+      }
+      target.status = 'collapsed';
+      for (const t of getKingdomTerritories(world, target.id)) {
+        t.ownerId = null;
+        t.occupierId = null;
+        t.isCapital = false;
       }
       addChronicle(world, {
         year: world.year,
         type: 'collapse',
         title: `Shattering of ${target.name}`,
         description: `Cataclysmic ruin consumed ${target.name}; its provinces became unclaimed frontier.`,
-        location: target.capitalName,
+        location: capSite,
         kingdomIds: [target.id],
         consequence: `Kingdom collapsed; territories vacated.`,
       });

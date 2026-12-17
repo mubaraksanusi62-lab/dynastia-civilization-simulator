@@ -101,7 +101,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {(
             [
-              { id: 'gemini', title: 'Google Gemini' },
               { id: 'openrouter', title: 'OpenRouter' },
               { id: 'nvidia', title: 'NVIDIA NIM' },
             ] as const
@@ -153,6 +152,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             );
           })}
+
+          <div className="bg-surface-container-low border border-outline-variant rounded p-3.5 flex flex-col justify-between gap-2.5">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-headline text-base font-semibold text-on-surface">
+                  Local Heuristic AI
+                </span>
+                <span className="px-2 py-0.5 rounded-sm font-label text-xs font-semibold bg-success-container text-on-success-container">
+                  Automatic Fallback
+                </span>
+              </div>
+              <div className="text-xs font-mono text-secondary mt-1 truncate">
+                Engine: dynastia-heuristic-v1
+              </div>
+              <p className="text-xs text-on-surface-variant mt-1.5">
+                Offline-ready strategic ruler logic used automatically when cloud providers are unconfigured or rate-limited.
+              </p>
+            </div>
+          </div>
         </div>
       </section>
 

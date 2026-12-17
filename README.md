@@ -11,10 +11,11 @@ DYNASTIA is a playable web-based civilization simulation where independent kingd
 ## Environment Configuration
 Configure server-side secrets via environment variables (see `.env.example`):
 
-- `GEMINI_API_KEY`: Enables Google Gemini AI rulers via `@google/genai`.
 - `OPENROUTER_API_KEY`: Enables OpenRouter models (e.g., Qwen, DeepSeek, Claude, Llama).
 - `NVIDIA_API_KEY`: Enables NVIDIA NIM models (`integrate.api.nvidia.com`).
 - `APP_URL`: Public service URL.
+
+When neither external provider key is configured, kingdoms seamlessly use the built-in local heuristic strategy engine.
 
 All API keys remain strictly server-side and are never sent to the browser.
 

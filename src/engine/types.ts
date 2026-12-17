@@ -1,4 +1,4 @@
-export type AIProviderId = 'gemini' | 'openrouter' | 'nvidia' | 'local';
+export type AIProviderId = 'openrouter' | 'nvidia' | 'local';
 
 export type PersonalityType =
   | 'diplomatic'
@@ -103,13 +103,37 @@ export interface Ruler {
   legitimacy: number; // 0..100
 }
 
+export type AIDecisionStatus = 'pending' | 'executed' | 'expired' | 'rejected';
+
+export interface AIDecisionRecord {
+  id: string;
+  action: AIActionType;
+  edictTitle: string;
+  reasoning: string;
+  targetKingdomId?: string;
+  targetKingdomName?: string;
+  buildingType?: InfrastructureType;
+  taxRate?: number;
+  discipline?: TechDiscipline;
+  issuedYear: number;
+  resolvedYear?: number;
+  expiresYear?: number;
+  status: AIDecisionStatus;
+  outcomeNote: string;
+  source: AIProviderId;
+}
+
 export interface KingdomAIConfig {
   provider: AIProviderId;
   model: string;
   enabled: boolean;
   lastDecisionYear: number;
+  lastDecisionStatus: AIDecisionStatus;
   lastReasoning: string;
   lastActionSummary: string;
+  lastOutcomeNote?: string;
+  pendingDecision: AIDecisionRecord | null;
+  decisionHistory: AIDecisionRecord[];
   lastError?: string;
 }
 

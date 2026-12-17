@@ -11,7 +11,8 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { WorldState } from '../engine/types';
+import { syncKingdomCapitals } from '../engine/simulation';
+import { AIDecisionRecord, AIProviderId, WorldState } from '../engine/types';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
 export interface SavedWorldSummary {
@@ -28,9 +29,123 @@ export interface SavedWorldSummary {
 
 const LOCAL_INDEX_KEY = 'dynastia_local_worlds_index_v1';
 const LOCAL_WORLD_PREFIX = 'dynastia_world_v1_';
+const ACTIVE_SESSION_KEY = 'dynastia_active_session_v1';
 
 function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || 'world_default';
+}
+
+function isAllowedProvider(value: unknown): value is AIProviderId {
+  return value === 'openrouter' || value === 'nvidia' || value === 'local';
+}
+
+/**
+ * Safely migrates legacy saves (e.g. removed Gemini provider or missing decision lifecycle fields)
+ * without ever silently assigning paid providers or leaking state across worlds.
+ */
+export function migrateWorldState(raw: WorldState): WorldState {
+  const world = structuredClone(raw);
+
+  const rawDefaultProv = (world.aiSettings?.defaultProvider as unknown) ?? 'local';
+  const safeDefaultProvider: AIProviderId = isAllowedProvider(rawDefaultProv) ? rawDefaultProv : 'local';
+  const defaultModel =
+    safeDefaultProvider === 'openrouter'
+      ? 'qwen/qwen-2.5-72b-instruct'
+      : safeDefaultProvider === 'nvidia'
+      ? 'nvidia/nemotron-3.5-lightning-30b-a3b'
+      : 'dynastia-heuristic-v1';
+
+  world.aiSettings = {
+    decisionIntervalYears: world.aiSettings?.decisionIntervalYears ?? 3,
+    maxAiCallsPerCycle: world.aiSettings?.maxAiCallsPerCycle ?? 3,
+    defaultProvider: safeDefaultProvider,
+    defaultModel:
+      safeDefaultProvider === 'local' || !world.aiSettings?.defaultModel || world.aiSettings.defaultModel.toLowerCase().includes('gemini')
+        ? defaultModel
+        : world.aiSettings.defaultModel,
+    narratorModel:
+      !world.aiSettings?.narratorModel || world.aiSettings.narratorModel.toLowerCase().includes('gemini')
+        ? defaultModel
+        : world.aiSettings.narratorModel,
+    totalApiCalls: Number(world.aiSettings?.totalApiCalls ?? 0),
+    totalFallbackCalls: Number(world.aiSettings?.totalFallbackCalls ?? 0),
+  };
+
+  for (const k of world.kingdoms ?? []) {
+    const rawProv = k.aiConfig?.provider as unknown;
+    const wasRemovedProvider = !isAllowedProvider(rawProv);
+    const provider: AIProviderId = isAllowedProvider(rawProv) ? rawProv : 'local';
+    const model =
+      provider === 'local' || !k.aiConfig?.model || k.aiConfig.model.toLowerCase().includes('gemini')
+        ? 'dynastia-heuristic-v1'
+        : k.aiConfig.model;
+
+    const existingHistory = Array.isArray(k.aiConfig?.decisionHistory) ? k.aiConfig.decisionHistory : [];
+    const fallbackHistory: AIDecisionRecord[] =
+      existingHistory.length > 0
+        ? existingHistory.map((d) => ({
+            ...d,
+            source: isAllowedProvider(d.source) ? d.source : 'local',
+          }))
+        : [
+            {
+              id: `dec_mig_${k.id}_${k.aiConfig?.lastDecisionYear ?? world.year}`,
+              action: 'hold_steady',
+              edictTitle: k.aiConfig?.lastActionSummary || 'Royal Administration',
+              reasoning: k.aiConfig?.lastReasoning || 'Continuing sovereign governance.',
+              issuedYear: k.aiConfig?.lastDecisionYear ?? world.year,
+              resolvedYear: k.aiConfig?.lastDecisionYear ?? world.year,
+              status: k.aiConfig?.lastDecisionStatus ?? 'executed',
+              outcomeNote: k.aiConfig?.lastOutcomeNote || 'Recorded in state archives.',
+              source: provider,
+            },
+          ];
+
+    k.aiConfig = {
+      provider,
+      model,
+      enabled: provider === 'local' ? false : Boolean(k.aiConfig?.enabled),
+      lastDecisionYear: k.aiConfig?.lastDecisionYear ?? world.year,
+      lastDecisionStatus: k.aiConfig?.lastDecisionStatus ?? 'executed',
+      lastReasoning: k.aiConfig?.lastReasoning ?? 'Prioritizing realm stability.',
+      lastActionSummary: k.aiConfig?.lastActionSummary ?? 'Royal Administration',
+      lastOutcomeNote: k.aiConfig?.lastOutcomeNote,
+      pendingDecision: k.aiConfig?.pendingDecision ?? null,
+      decisionHistory: fallbackHistory,
+      lastError: wasRemovedProvider
+        ? 'Migrated from deprecated Gemini provider to Local Fallback; select OpenRouter or NVIDIA to enable cloud AI.'
+        : k.aiConfig?.lastError,
+    };
+  }
+
+  syncKingdomCapitals(world);
+  return world;
+}
+
+export function setActiveWorldSession(worldId: string | null, source: 'local' | 'cloud' = 'local') {
+  try {
+    if (!worldId) {
+      sessionStorage.removeItem(ACTIVE_SESSION_KEY);
+    } else {
+      sessionStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify({ id: sanitizeId(worldId), source }));
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+}
+
+export function getActiveWorldSession(): { id: string; source: 'local' | 'cloud' } | null {
+  try {
+    const raw = sessionStorage.getItem(ACTIVE_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { id?: string; source?: string };
+    if (typeof parsed.id === 'string' && parsed.id.length > 0) {
+      return { id: sanitizeId(parsed.id), source: parsed.source === 'cloud' ? 'cloud' : 'local' };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export function listLocalWorlds(): SavedWorldSummary[] {
@@ -46,22 +161,24 @@ export function listLocalWorlds(): SavedWorldSummary[] {
 
 export function saveWorldLocally(world: WorldState): SavedWorldSummary {
   const id = sanitizeId(world.id);
-  const activeKingdoms = world.kingdoms.filter((k) => k.status !== 'collapsed');
+  const snapshot = structuredClone(world);
+  snapshot.id = id;
+  const activeKingdoms = snapshot.kingdoms.filter((k) => k.status !== 'collapsed');
   const totalPop = activeKingdoms.reduce((sum, k) => sum + k.population, 0);
   const summary: SavedWorldSummary = {
     id,
-    name: world.config.name || 'Aethelgard',
-    seed: world.config.seed,
-    year: world.year,
+    name: snapshot.config.name || 'Aethelgard',
+    seed: snapshot.config.seed,
+    year: snapshot.year,
     kingdomCount: activeKingdoms.length,
     totalPopulation: totalPop,
-    saveVersion: world.saveVersion,
+    saveVersion: snapshot.saveVersion,
     updatedAt: new Date().toISOString(),
     source: 'local',
   };
 
   try {
-    localStorage.setItem(`${LOCAL_WORLD_PREFIX}${id}`, JSON.stringify(world));
+    localStorage.setItem(`${LOCAL_WORLD_PREFIX}${id}`, JSON.stringify(snapshot));
     const index = listLocalWorlds().filter((w) => w.id !== id);
     index.unshift(summary);
     localStorage.setItem(LOCAL_INDEX_KEY, JSON.stringify(index.slice(0, 12)));
@@ -75,7 +192,8 @@ export function loadLocalWorld(worldId: string): WorldState | null {
   try {
     const raw = localStorage.getItem(`${LOCAL_WORLD_PREFIX}${sanitizeId(worldId)}`);
     if (!raw) return null;
-    return JSON.parse(raw) as WorldState;
+    const parsed = JSON.parse(raw) as WorldState;
+    return migrateWorldState(parsed);
   } catch {
     return null;
   }
@@ -86,6 +204,10 @@ export function deleteLocalWorld(worldId: string) {
   localStorage.removeItem(`${LOCAL_WORLD_PREFIX}${id}`);
   const next = listLocalWorlds().filter((w) => w.id !== id);
   localStorage.setItem(LOCAL_INDEX_KEY, JSON.stringify(next));
+  const active = getActiveWorldSession();
+  if (active?.id === id) {
+    setActiveWorldSession(null);
+  }
 }
 
 export async function saveWorldToCloud(world: WorldState): Promise<SavedWorldSummary> {
@@ -263,7 +385,7 @@ export async function loadCloudWorld(worldId: string): Promise<WorldState | null
       }
     }
 
-    return {
+    return migrateWorldState({
       id: cleanId,
       saveVersion: Number(wData.saveVersion || 1),
       config: wData.config,
@@ -281,7 +403,7 @@ export async function loadCloudWorld(worldId: string): Promise<WorldState | null
       aiSettings: wData.aiSettings,
       createdAt: wData.createdAt?.toDate?.()?.toISOString?.() ?? new Date().toISOString(),
       updatedAt: wData.updatedAt?.toDate?.()?.toISOString?.() ?? new Date().toISOString(),
-    } as WorldState;
+    } as WorldState);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, `worlds/${cleanId}`);
   }

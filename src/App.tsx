@@ -26,6 +26,7 @@ import { auth, testFirestoreConnection } from './services/firebase';
 import {
   deleteCloudWorld,
   deleteLocalWorld,
+  getActiveWorldSession,
   listCloudWorlds,
   listLocalWorlds,
   loadCloudWorld,
@@ -33,6 +34,7 @@ import {
   SavedWorldSummary,
   saveWorldLocally,
   saveWorldToCloud,
+  setActiveWorldSession,
 } from './services/worldPersistence';
 
 const DEFAULT_WORLD_CONFIG: WorldConfig = {
@@ -54,13 +56,22 @@ function DynastiaAppInner() {
     return new URLSearchParams(window.location.search).get('autostart') === '1';
   }, []);
 
-  const [world, setWorld] = useState<WorldState>(() => generateWorld(DEFAULT_WORLD_CONFIG));
+  const initialRestored = useMemo(() => {
+    if (autostart) return null;
+    const activeSession = getActiveWorldSession();
+    if (activeSession?.source === 'local') {
+      return loadLocalWorld(activeSession.id);
+    }
+    return null;
+  }, [autostart]);
+
+  const [world, setWorld] = useState<WorldState>(() => initialRestored ?? generateWorld(DEFAULT_WORLD_CONFIG));
   const [screenMode, setScreenMode] = useState<'title' | 'world-gen' | 'playing'>(
-    autostart ? 'playing' : 'title'
+    autostart || initialRestored ? 'playing' : 'title'
   );
   const [activeTab, setActiveTab] = useState<NavTab>('world');
   const [speed, setSpeed] = useState<SimSpeed>(autostart ? 1 : 0);
-  const [selectedKingdomId, setSelectedKingdomId] = useState<string>('');
+  const [selectedKingdomId, setSelectedKingdomId] = useState<string>(() => initialRestored?.kingdoms[0]?.id ?? '');
   const [selectedCitizenId, setSelectedCitizenId] = useState<string | null>(null);
   const [citizenKingdomFilter, setCitizenKingdomFilter] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
@@ -72,6 +83,8 @@ function DynastiaAppInner() {
 
   const worldRef = useRef<WorldState>(world);
   worldRef.current = world;
+  const activeWorldIdRef = useRef<string>(world.id);
+  activeWorldIdRef.current = world.id;
   const aiBusyRef = useRef<boolean>(false);
 
   const resolvedKingdomId = useMemo(() => {
@@ -79,7 +92,6 @@ function DynastiaAppInner() {
     return world.kingdoms.find((k) => k.status !== 'collapsed')?.id ?? world.kingdoms[0]?.id ?? '';
   }, [world.kingdoms, selectedKingdomId]);
 
-  // Sync body dataset state for playability telemetry
   useEffect(() => {
     if (screenMode !== 'playing') {
       document.body.dataset.state = 'title';
@@ -87,6 +99,17 @@ function DynastiaAppInner() {
       document.body.dataset.state = speed === 0 ? 'paused' : 'playing';
     }
   }, [screenMode, speed]);
+
+  // Persist current playing world safely on page unload without touching other worlds
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      if (screenMode === 'playing' && worldRef.current) {
+        saveWorldLocally(worldRef.current);
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [screenMode]);
 
   // Boot Firestore connection check & Auth listener
   useEffect(() => {
@@ -114,8 +137,31 @@ function DynastiaAppInner() {
     }, 3500);
   }, []);
 
+  const activateWorld = useCallback(
+    (nextWorld: WorldState, startSpeed: SimSpeed, notice?: string) => {
+      const cloned = structuredClone(nextWorld);
+      activeWorldIdRef.current = cloned.id;
+      aiBusyRef.current = false;
+
+      setSpeed(startSpeed);
+      setWorld(cloned);
+      setSelectedKingdomId(cloned.kingdoms.find((k) => k.status !== 'collapsed')?.id ?? cloned.kingdoms[0]?.id ?? '');
+      setSelectedCitizenId(null);
+      setCitizenKingdomFilter(null);
+      setScreenMode('playing');
+      setActiveTab('world');
+
+      saveWorldLocally(cloned);
+      setSavedLocalWorlds(listLocalWorlds());
+      setActiveWorldSession(cloned.id, 'local');
+      if (notice) flashSaveStatus(notice);
+    },
+    [flashSaveStatus]
+  );
+
   const runAICycle = useCallback(async (snapshot: WorldState) => {
     if (aiBusyRef.current) return;
+    if (activeWorldIdRef.current !== snapshot.id) return;
     aiBusyRef.current = true;
     try {
       const active = snapshot.kingdoms.filter((k) => k.status !== 'collapsed');
@@ -134,15 +180,20 @@ function DynastiaAppInner() {
             kingdomId: k.id,
             decision: generateFallbackDecision(snapshot, k.id),
             usedFallback: true,
+            source: 'local' as const,
             error: undefined,
           };
         })
       );
 
+      // Abort if user switched worlds while requests were in flight
+      if (activeWorldIdRef.current !== snapshot.id) return;
+
       setWorld((latest) => {
+        if (latest.id !== snapshot.id) return latest;
         let next = latest;
         for (const r of results) {
-          const exec = validateAndExecuteAIDecision(next, r.kingdomId, r.decision);
+          const exec = validateAndExecuteAIDecision(next, r.kingdomId, r.decision, r.source);
           next = exec.world;
           const km = next.kingdoms.find((item) => item.id === r.kingdomId);
           if (km) {
@@ -169,10 +220,12 @@ function DynastiaAppInner() {
           runAICycle(stepped);
         });
       }
-      if (stepped.tickCount % 15 === 0) {
+      if (stepped.tickCount % 10 === 0) {
         queueMicrotask(() => {
-          saveWorldLocally(stepped);
-          setSavedLocalWorlds(listLocalWorlds());
+          if (activeWorldIdRef.current === stepped.id) {
+            saveWorldLocally(stepped);
+            setSavedLocalWorlds(listLocalWorlds());
+          }
         });
       }
       return stepped;
@@ -192,26 +245,20 @@ function DynastiaAppInner() {
 
   const handleStartDefaultWorld = useCallback(() => {
     const fresh = generateWorld(DEFAULT_WORLD_CONFIG);
-    setWorld(fresh);
-    setSelectedKingdomId(fresh.kingdoms[0]?.id ?? '');
-    setScreenMode('playing');
-    setActiveTab('world');
-    setSpeed(1);
-  }, []);
+    activateWorld(fresh, 1, `Started ${fresh.config.name}`);
+  }, [activateWorld]);
 
-  const handleStartCustomWorld = useCallback((generated: WorldState) => {
-    setWorld(generated);
-    setSelectedKingdomId(generated.kingdoms[0]?.id ?? '');
-    saveWorldLocally(generated);
-    setSavedLocalWorlds(listLocalWorlds());
-    setScreenMode('playing');
-    setActiveTab('world');
-    setSpeed(1);
-  }, []);
+  const handleStartCustomWorld = useCallback(
+    (generated: WorldState) => {
+      activateWorld(generated, 1, `Created ${generated.config.name}`);
+    },
+    [activateWorld]
+  );
 
   const handleQuickSave = useCallback(() => {
     saveWorldLocally(worldRef.current);
     setSavedLocalWorlds(listLocalWorlds());
+    setActiveWorldSession(worldRef.current.id, 'local');
     flashSaveStatus('Saved locally');
   }, [flashSaveStatus]);
 
@@ -224,17 +271,16 @@ function DynastiaAppInner() {
 
   const handleLoadWorld = useCallback(
     async (id: string, source: 'local' | 'cloud') => {
+      // Save current playing world to its own ID slot before switching away
+      if (screenMode === 'playing' && worldRef.current && worldRef.current.id !== id) {
+        saveWorldLocally(worldRef.current);
+      }
       const loaded = source === 'cloud' ? await loadCloudWorld(id) : loadLocalWorld(id);
       if (loaded) {
-        setWorld(loaded);
-        setSelectedKingdomId(loaded.kingdoms[0]?.id ?? '');
-        setScreenMode('playing');
-        setActiveTab('world');
-        setSpeed(0);
-        flashSaveStatus(`Loaded ${loaded.config.name}`);
+        activateWorld(loaded, 0, `Loaded ${loaded.config.name}`);
       }
     },
-    [flashSaveStatus]
+    [activateWorld, screenMode]
   );
 
   const handleDeleteWorld = useCallback(
@@ -279,6 +325,7 @@ function DynastiaAppInner() {
 
   return (
     <AppShell
+      key={world.id}
       activeTab={activeTab}
       onSelectTab={(tab) => setActiveTab(tab)}
       world={world}
@@ -290,6 +337,7 @@ function DynastiaAppInner() {
     >
       {activeTab === 'world' && (
         <WorldMapView
+          key={`map_${world.id}`}
           world={world}
           speed={speed}
           selectedKingdomId={resolvedKingdomId}
@@ -308,6 +356,7 @@ function DynastiaAppInner() {
 
       {activeTab === 'kingdoms' && (
         <KingdomDetailsView
+          key={`king_${world.id}`}
           world={world}
           selectedKingdomId={resolvedKingdomId}
           onSelectKingdom={setSelectedKingdomId}
@@ -321,6 +370,7 @@ function DynastiaAppInner() {
 
       {activeTab === 'citizens' && (
         <CitizensView
+          key={`cit_${world.id}`}
           world={world}
           initialKingdomFilter={citizenKingdomFilter}
           selectedCitizenId={selectedCitizenId}
@@ -330,6 +380,7 @@ function DynastiaAppInner() {
 
       {activeTab === 'diplomacy' && (
         <DiplomacyView
+          key={`dip_${world.id}`}
           world={world}
           selectedKingdomId={resolvedKingdomId}
           onUpdateWorld={setWorld}
@@ -337,11 +388,12 @@ function DynastiaAppInner() {
       )}
 
       {activeTab === 'military' && (
-        <MilitaryView world={world} onUpdateWorld={setWorld} />
+        <MilitaryView key={`mil_${world.id}`} world={world} onUpdateWorld={setWorld} />
       )}
 
       {activeTab === 'technology' && (
         <TechnologyView
+          key={`tech_${world.id}`}
           world={world}
           selectedKingdomId={resolvedKingdomId}
           onSelectKingdom={setSelectedKingdomId}
@@ -349,10 +401,11 @@ function DynastiaAppInner() {
         />
       )}
 
-      {activeTab === 'chronicle' && <WorldChronicleView world={world} />}
+      {activeTab === 'chronicle' && <WorldChronicleView key={`chr_${world.id}`} world={world} />}
 
       {activeTab === 'god-mode' && (
         <GodModeView
+          key={`god_${world.id}`}
           world={world}
           selectedKingdomId={resolvedKingdomId}
           speed={speed}
@@ -362,11 +415,12 @@ function DynastiaAppInner() {
       )}
 
       {activeTab === 'ai-council' && (
-        <AICouncilView world={world} onUpdateWorld={setWorld} />
+        <AICouncilView key={`ai_${world.id}`} world={world} onUpdateWorld={setWorld} />
       )}
 
       {activeTab === 'settings' && (
         <SettingsView
+          key={`set_${world.id}`}
           world={world}
           user={user}
           savedLocalWorlds={savedLocalWorlds}

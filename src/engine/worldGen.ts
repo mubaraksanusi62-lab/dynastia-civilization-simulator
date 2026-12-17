@@ -111,11 +111,10 @@ const TRAIT_POOL = [
 ];
 
 const DEFAULT_AI_ASSIGNMENTS: Array<{ provider: AIProviderId; model: string }> = [
-  { provider: 'gemini', model: 'gemini-4-hydrogen' },
   { provider: 'openrouter', model: 'qwen/qwen-2.5-72b-instruct' },
+  { provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' },
   { provider: 'openrouter', model: 'deepseek/deepseek-chat' },
-  { provider: 'nvidia', model: 'nvidia/llama-3.1-nemotron-70b-instruct' },
-  { provider: 'gemini', model: 'gemini-3.5-flash-lite' },
+  { provider: 'nvidia', model: 'qwen/qwen4-35b-a3b' },
   { provider: 'local', model: 'dynastia-heuristic-v1' },
 ];
 
@@ -593,8 +592,24 @@ export function generateWorld(config: WorldConfig, customAssignments?: Record<nu
         model: assignment.model,
         enabled: assignment.provider !== 'local',
         lastDecisionYear: startYear,
+        lastDecisionStatus: 'executed',
         lastReasoning: `Prioritizing domestic consolidation in ${preset.capital} following the founding charter.`,
         lastActionSummary: 'Consolidated royal administration',
+        lastOutcomeNote: `Founding charter enacted in ${startYear} A.F.`,
+        pendingDecision: null,
+        decisionHistory: [
+          {
+            id: `dec_init_${id}_${startYear}`,
+            action: 'hold_steady',
+            edictTitle: 'Consolidated royal administration',
+            reasoning: `Prioritizing domestic consolidation in ${preset.capital} following the founding charter.`,
+            issuedYear: startYear,
+            resolvedYear: startYear,
+            status: 'executed',
+            outcomeNote: `Initial administration established in ${preset.capital}.`,
+            source: 'local',
+          },
+        ],
       },
       blessedUntilYear: 0,
       cursedUntilYear: 0,
@@ -688,16 +703,17 @@ export function generateWorld(config: WorldConfig, customAssignments?: Record<nu
   const aiSettings: AISettings = {
     decisionIntervalYears: 3,
     maxAiCallsPerCycle: 3,
-    defaultProvider: 'gemini',
-    defaultModel: 'gemini-4-hydrogen',
-    narratorModel: 'gemini-4-hydrogen',
+    defaultProvider: 'local',
+    defaultModel: 'dynastia-heuristic-v1',
+    narratorModel: 'dynastia-heuristic-v1',
     totalApiCalls: 0,
     totalFallbackCalls: 0,
   };
 
   const now = new Date().toISOString();
+  const uniqueSuffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   return {
-    id: `world_${config.seed.replace(/[^a-zA-Z0-9_-]/g, '')}_${Math.floor(Date.now() / 1000)}`,
+    id: `world_${config.seed.replace(/[^a-zA-Z0-9_-]/g, '')}_${uniqueSuffix}`,
     saveVersion: 1,
     config,
     year: startYear,

@@ -17,8 +17,8 @@ export const CIVILIZATION_AGES: CivilizationAge[] = [
     eraLabel: 'Tier I · Stone & Hearth',
     unlockSummary: 'Foraging bands, palisades, and tribal granaries.',
     unlocksInfrastructure: ['farms'],
-    militaryMultiplier: 0.7,
-    economyMultiplier: 0.75,
+    militaryMultiplier: 0.8,
+    economyMultiplier: 0.85,
   },
   {
     level: 2,
@@ -26,8 +26,8 @@ export const CIVILIZATION_AGES: CivilizationAge[] = [
     eraLabel: 'Tier II · Irrigation & Plow',
     unlockSummary: 'Organized farming, dirt roads, and river villages.',
     unlocksInfrastructure: ['farms', 'roads'],
-    militaryMultiplier: 0.85,
-    economyMultiplier: 0.9,
+    militaryMultiplier: 0.9,
+    economyMultiplier: 0.95,
   },
   {
     level: 3,
@@ -44,8 +44,8 @@ export const CIVILIZATION_AGES: CivilizationAge[] = [
     eraLabel: 'Tier IV · Republic & Aqueducts',
     unlockSummary: 'Deep-keel ports, artisan workshops, and codified law.',
     unlocksInfrastructure: ['farms', 'roads', 'markets', 'mines', 'fortifications', 'workshops', 'ports'],
-    militaryMultiplier: 1.18,
-    economyMultiplier: 1.25,
+    militaryMultiplier: 1.12,
+    economyMultiplier: 1.18,
   },
   {
     level: 5,
@@ -53,8 +53,8 @@ export const CIVILIZATION_AGES: CivilizationAge[] = [
     eraLabel: 'Tier V · Feudal & Guilds',
     unlockSummary: 'Heavy cavalry, bastion castles, and cathedral guilds.',
     unlocksInfrastructure: ['farms', 'roads', 'markets', 'mines', 'fortifications', 'workshops', 'ports'],
-    militaryMultiplier: 1.35,
-    economyMultiplier: 1.4,
+    militaryMultiplier: 1.24,
+    economyMultiplier: 1.3,
   },
   {
     level: 6,
@@ -62,8 +62,8 @@ export const CIVILIZATION_AGES: CivilizationAge[] = [
     eraLabel: 'Tier VI · Printing & Cannon',
     unlockSummary: 'Universities, quarantine hospitals, and blackpowder siegecraft.',
     unlocksInfrastructure: ['farms', 'roads', 'markets', 'mines', 'fortifications', 'workshops', 'ports', 'universities', 'hospitals'],
-    militaryMultiplier: 1.6,
-    economyMultiplier: 1.7,
+    militaryMultiplier: 1.38,
+    economyMultiplier: 1.48,
   },
   {
     level: 7,
@@ -71,8 +71,8 @@ export const CIVILIZATION_AGES: CivilizationAge[] = [
     eraLabel: 'Tier VII · Steam & Steel',
     unlockSummary: 'Pressurized steam factories, Bessemer steel, and rifled artillery.',
     unlocksInfrastructure: ['farms', 'roads', 'markets', 'mines', 'fortifications', 'workshops', 'ports', 'universities', 'hospitals', 'factories'],
-    militaryMultiplier: 2.0,
-    economyMultiplier: 2.15,
+    militaryMultiplier: 1.54,
+    economyMultiplier: 1.68,
   },
   {
     level: 8,
@@ -80,8 +80,8 @@ export const CIVILIZATION_AGES: CivilizationAge[] = [
     eraLabel: 'Tier VIII · Combustion & Radio',
     unlockSummary: 'Mechanized divisions, electrical grids, and modern public health.',
     unlocksInfrastructure: ['farms', 'roads', 'markets', 'mines', 'fortifications', 'workshops', 'ports', 'universities', 'hospitals', 'factories'],
-    militaryMultiplier: 2.5,
-    economyMultiplier: 2.7,
+    militaryMultiplier: 1.7,
+    economyMultiplier: 1.9,
   },
   {
     level: 9,
@@ -89,8 +89,8 @@ export const CIVILIZATION_AGES: CivilizationAge[] = [
     eraLabel: 'Tier IX · Quantum & Orbital',
     unlockSummary: 'Automated synthesis, orbital telemetry, and high-energy defenses.',
     unlocksInfrastructure: ['farms', 'roads', 'markets', 'mines', 'fortifications', 'workshops', 'ports', 'universities', 'hospitals', 'factories'],
-    militaryMultiplier: 3.1,
-    economyMultiplier: 3.4,
+    militaryMultiplier: 1.85,
+    economyMultiplier: 2.1,
   },
 ];
 

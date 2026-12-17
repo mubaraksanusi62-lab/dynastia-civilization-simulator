@@ -82,9 +82,24 @@ export const GodModeView: React.FC<GodModeViewProps> = ({
     : otherKingdoms[0]?.id ?? '';
 
   const targetKingdom = activeKingdoms.find((k) => k.id === resolvedTargetId);
+  const transferableTerritories = world.territories.filter((t) => t.ownerId !== resolvedTargetId);
+  const resolvedTerritoryId = transferableTerritories.some((t) => t.id === territoryId)
+    ? territoryId
+    : transferableTerritories[0]?.id ?? '';
+  const targetHasActiveWar = world.wars.some(
+    (w) => w.status === 'active' && (w.attackerId === resolvedTargetId || w.defenderId === resolvedTargetId)
+  );
 
   const runIntervention = (payload: GodInterventionPayload, label: string) => {
     const next = applyGodIntervention(world, payload);
+    const mutated =
+      next.chronicle.length !== world.chronicle.length ||
+      next.chronicle[0]?.id !== world.chronicle[0]?.id ||
+      next.wars.length !== world.wars.length;
+    if (!mutated) {
+      setLastActionNotice(`${label} produced no change (e.g., already at war, max tech, or no active war).`);
+      return;
+    }
     onUpdateWorld(next);
     setLastActionNotice(`${label} enacted in ${next.year} A.F. Recorded in World Chronicle.`);
   };
@@ -188,15 +203,18 @@ export const GodModeView: React.FC<GodModeViewProps> = ({
           </label>
           <select
             id="god-territory"
-            value={territoryId}
+            value={resolvedTerritoryId}
             onChange={(e) => setTerritoryId(e.target.value)}
             className="w-full bg-surface-container-high border border-outline-variant rounded px-3 py-2 text-sm text-on-surface"
           >
-            {world.territories.slice(0, 48).map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.settlementName} ({t.terrain})
-              </option>
-            ))}
+            {transferableTerritories.map((t) => {
+              const owner = world.kingdoms.find((k) => k.id === t.ownerId);
+              return (
+                <option key={t.id} value={t.id}>
+                  {t.settlementName} ({t.terrain} · {owner ? owner.adjective : 'Unclaimed'})
+                </option>
+              );
+            })}
           </select>
         </div>
       </section>
@@ -454,13 +472,14 @@ export const GodModeView: React.FC<GodModeViewProps> = ({
             </button>
             <button
               type="button"
+              disabled={!targetHasActiveWar && !world.wars.some((w) => w.status === 'active')}
               onClick={() =>
                 runIntervention(
                   { type: 'end_war', targetKingdomId: resolvedTargetId },
                   'Enacted Divine Peace'
                 )
               }
-              className="px-3 py-2 rounded bg-success-container text-on-success-container text-xs font-label font-semibold"
+              className="px-3 py-2 rounded bg-success-container text-on-success-container text-xs font-label font-semibold disabled:opacity-40"
             >
               End Active War
             </button>
@@ -482,17 +501,18 @@ export const GodModeView: React.FC<GodModeViewProps> = ({
             </button>
             <button
               type="button"
+              disabled={!resolvedTerritoryId}
               onClick={() =>
                 runIntervention(
                   {
                     type: 'transfer_territory',
                     targetKingdomId: resolvedTargetId,
-                    territoryId,
+                    territoryId: resolvedTerritoryId,
                   },
                   'Transferred Province Border'
                 )
               }
-              className="px-3 py-2 rounded bg-surface-container-high border border-outline-variant hover:border-primary text-xs font-label font-semibold text-on-surface"
+              className="px-3 py-2 rounded bg-surface-container-high border border-outline-variant hover:border-primary text-xs font-label font-semibold text-on-surface disabled:opacity-40"
             >
               Transfer Territory
             </button>

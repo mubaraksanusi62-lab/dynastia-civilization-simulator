@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { validateAndExecuteAIDecision } from '../engine/simulation';
-import { AIProviderId, WorldState } from '../engine/types';
+import { generateFallbackDecision, validateAndExecuteAIDecision } from '../engine/simulation';
+import { AIDecisionStatus, AIProviderId, WorldState } from '../engine/types';
 import { fetchProviderModels, requestKingdomAIDecision } from '../services/aiClient';
 import { KingdomCrestSvg } from './HeraldrySvg';
 
@@ -10,16 +10,34 @@ interface AICouncilViewProps {
 }
 
 const DEFAULT_PROVIDER_MODELS: Record<AIProviderId, string[]> = {
-  gemini: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
   openrouter: [
-    'google/gemini-2.5-flash',
-    'anthropic/claude-3.5-haiku',
-    'meta-llama/llama-3.3-70b-instruct',
+    'qwen/qwen-2.5-72b-instruct',
     'deepseek/deepseek-chat',
+    'meta-llama/llama-3.3-70b-instruct',
+    'anthropic/claude-3.7-sonnet',
   ],
-  nvidia: ['meta/llama-3.1-70b-instruct', 'mistralai/mistral-large-2-instruct', 'nvidia/nemotron-4-340b-instruct'],
-  local: ['deterministic-fallback-v1'],
+  nvidia: [
+    'nvidia/nemotron-3.5-lightning-30b-a3b',
+    'qwen/qwen4-35b-a3b',
+    'nvidia/nemotron-3.5-bolt-e4b',
+    'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+  ],
+  local: ['dynastia-heuristic-v1'],
 };
+
+function statusBadgeClasses(status: AIDecisionStatus | 'historical'): string {
+  switch (status) {
+    case 'pending':
+      return 'bg-primary-container text-on-primary-container border border-primary/40';
+    case 'executed':
+      return 'bg-success-container text-on-success-container border border-outline-variant';
+    case 'rejected':
+    case 'expired':
+      return 'bg-error-container text-on-error-container border border-error/40';
+    case 'historical':
+      return 'bg-surface-container-high text-on-surface-variant border border-outline-variant';
+  }
+}
 
 export const AICouncilView: React.FC<AICouncilViewProps> = ({ world, onUpdateWorld }) => {
   const [modelCatalog, setModelCatalog] = useState<Record<AIProviderId, string[]>>(DEFAULT_PROVIDER_MODELS);
@@ -29,13 +47,11 @@ export const AICouncilView: React.FC<AICouncilViewProps> = ({ world, onUpdateWor
   useEffect(() => {
     let mounted = true;
     Promise.all([
-      fetchProviderModels('gemini'),
       fetchProviderModels('openrouter'),
       fetchProviderModels('nvidia'),
-    ]).then(([g, o, n]) => {
+    ]).then(([o, n]) => {
       if (!mounted) return;
       setModelCatalog((prev) => ({
-        gemini: g.length > 0 ? g : prev.gemini,
         openrouter: o.length > 0 ? o : prev.openrouter,
         nvidia: n.length > 0 ? n : prev.nvidia,
         local: prev.local,
@@ -55,7 +71,7 @@ export const AICouncilView: React.FC<AICouncilViewProps> = ({ world, onUpdateWor
     if (!k) return;
     if (patch.provider !== undefined) {
       k.aiConfig.provider = patch.provider;
-      k.aiConfig.model = modelCatalog[patch.provider]?.[0] ?? 'deterministic-fallback-v1';
+      k.aiConfig.model = modelCatalog[patch.provider]?.[0] ?? 'dynastia-heuristic-v1';
       k.aiConfig.enabled = patch.provider !== 'local';
     }
     if (patch.model !== undefined) {
@@ -74,30 +90,49 @@ export const AICouncilView: React.FC<AICouncilViewProps> = ({ world, onUpdateWor
 
     let updated = structuredClone(world);
     const active = updated.kingdoms.filter((k) => k.status !== 'collapsed');
+    const liveCandidates = new Set(
+      active
+        .filter((k) => k.aiConfig.enabled && k.aiConfig.provider !== 'local')
+        .slice(0, updated.aiSettings.maxAiCallsPerCycle)
+        .map((k) => k.id)
+    );
+
     let liveCount = 0;
     let fallbackCount = 0;
 
-    for (const k of active.slice(0, updated.aiSettings.maxAiCallsPerCycle)) {
-      const res = await requestKingdomAIDecision(updated, k.id);
-      const exec = validateAndExecuteAIDecision(updated, k.id, res.decision);
-      updated = exec.world;
-      const km = updated.kingdoms.find((item) => item.id === k.id);
-      if (km) {
-        km.aiConfig.lastError = res.error;
-      }
-      if (res.usedFallback) {
+    for (const k of active) {
+      if (liveCandidates.has(k.id)) {
+        const res = await requestKingdomAIDecision(updated, k.id);
+        const exec = validateAndExecuteAIDecision(updated, k.id, res.decision, res.source);
+        updated = exec.world;
+        const km = updated.kingdoms.find((item) => item.id === k.id);
+        if (km) {
+          km.aiConfig.lastError = res.error;
+        }
+        if (res.usedFallback) {
+          fallbackCount += 1;
+          updated.aiSettings.totalFallbackCalls += 1;
+        } else {
+          liveCount += 1;
+          updated.aiSettings.totalApiCalls += 1;
+        }
+      } else {
+        const fallback = generateFallbackDecision(updated, k.id);
+        const exec = validateAndExecuteAIDecision(updated, k.id, fallback, 'local');
+        updated = exec.world;
+        const km = updated.kingdoms.find((item) => item.id === k.id);
+        if (km) {
+          km.aiConfig.lastError = undefined;
+        }
         fallbackCount += 1;
         updated.aiSettings.totalFallbackCalls += 1;
-      } else {
-        liveCount += 1;
-        updated.aiSettings.totalApiCalls += 1;
       }
     }
 
     onUpdateWorld(updated);
     setRunningCouncil(false);
     setCouncilNotice(
-      `AI Council cycle completed: ${liveCount} live provider decisions, ${fallbackCount} deterministic fallback decisions.`
+      `AI Council cycle completed in ${updated.year} A.F.: ${liveCount} live provider decisions, ${fallbackCount} local heuristic decisions.`
     );
   };
 
@@ -109,7 +144,7 @@ export const AICouncilView: React.FC<AICouncilViewProps> = ({ world, onUpdateWor
             AI Sovereign Council
           </h1>
           <p className="text-xs sm:text-sm text-on-surface-variant">
-            Assign independent AI providers and models to each kingdom&apos;s ruler and inspect their reasoning.
+            Assign OpenRouter, NVIDIA, or local heuristic AI models to each ruler and audit active vs. historical edicts.
           </p>
         </div>
 
@@ -138,6 +173,15 @@ export const AICouncilView: React.FC<AICouncilViewProps> = ({ world, onUpdateWor
       <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {world.kingdoms.map((k) => {
           const models = modelCatalog[k.aiConfig.provider] ?? DEFAULT_PROVIDER_MODELS.local;
+          const pending = k.aiConfig.pendingDecision;
+          const isHistorical =
+            !pending &&
+            world.year - k.aiConfig.lastDecisionYear > world.aiSettings.decisionIntervalYears;
+          const displayStatus = pending
+            ? 'pending'
+            : k.aiConfig.lastDecisionStatus ?? 'executed';
+          const history = k.aiConfig.decisionHistory ?? [];
+
           return (
             <div
               key={k.id}
@@ -167,6 +211,7 @@ export const AICouncilView: React.FC<AICouncilViewProps> = ({ world, onUpdateWor
                   <input
                     type="checkbox"
                     checked={k.aiConfig.enabled}
+                    disabled={k.aiConfig.provider === 'local'}
                     onChange={(e) => updateKingdomAI(k.id, { enabled: e.target.checked })}
                     className="accent-primary"
                   />
@@ -185,7 +230,6 @@ export const AICouncilView: React.FC<AICouncilViewProps> = ({ world, onUpdateWor
                     onChange={(e) => updateKingdomAI(k.id, { provider: e.target.value as AIProviderId })}
                     className="w-full bg-surface-container-high border border-outline-variant rounded px-2.5 py-1.5 text-xs text-on-surface"
                   >
-                    <option value="gemini">Google Gemini</option>
                     <option value="openrouter">OpenRouter</option>
                     <option value="nvidia">NVIDIA</option>
                     <option value="local">Local Fallback</option>
@@ -231,20 +275,73 @@ export const AICouncilView: React.FC<AICouncilViewProps> = ({ world, onUpdateWor
                 />
               </div>
 
-              <div className="bg-surface-container-low border border-outline-variant rounded p-3 text-xs flex flex-col gap-1">
-                <div className="flex items-center justify-between">
+              <div className="bg-surface-container-low border border-outline-variant rounded p-3 text-xs flex flex-col gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-label font-semibold text-primary">
-                    Edict: {k.aiConfig.lastActionSummary}
+                    Edict: {pending ? pending.edictTitle : k.aiConfig.lastActionSummary}
                   </span>
-                  <span className="font-mono text-on-surface-variant tabular-nums">
-                    Year {k.aiConfig.lastDecisionYear} A.F.
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`px-1.5 py-0.5 rounded-sm font-label text-[11px] font-semibold uppercase ${statusBadgeClasses(
+                        displayStatus
+                      )}`}
+                    >
+                      {displayStatus}
+                    </span>
+                    {isHistorical && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-sm font-label text-[11px] font-semibold uppercase ${statusBadgeClasses(
+                          'historical'
+                        )}`}
+                      >
+                        Historical
+                      </span>
+                    )}
+                    <span className="font-mono text-on-surface-variant tabular-nums">
+                      Year {pending ? pending.issuedYear : k.aiConfig.lastDecisionYear} A.F.
+                    </span>
+                  </div>
                 </div>
-                <p className="text-on-surface-variant italic">{k.aiConfig.lastReasoning}</p>
+                <p className="text-on-surface-variant italic">
+                  {pending ? pending.reasoning : k.aiConfig.lastReasoning}
+                </p>
+                {(pending?.outcomeNote || k.aiConfig.lastOutcomeNote) && (
+                  <p className="font-mono text-[11px] text-secondary">
+                    Outcome: {pending ? pending.outcomeNote : k.aiConfig.lastOutcomeNote}
+                    {pending?.expiresYear ? ` (Expires ${pending.expiresYear} A.F.)` : ''}
+                  </p>
+                )}
                 {k.aiConfig.lastError && (
                   <p className="text-xs text-secondary mt-0.5">Note: {k.aiConfig.lastError}</p>
                 )}
               </div>
+
+              {history.length > 1 && (
+                <div className="border-t border-outline-variant/60 pt-2 flex flex-col gap-1">
+                  <span className="font-label text-[11px] uppercase tracking-wider text-on-surface-variant">
+                    Recent Decision Log
+                  </span>
+                  {history.slice(1, 4).map((rec) => (
+                    <div
+                      key={rec.id}
+                      className="flex items-center justify-between gap-2 text-[11px] text-on-surface-variant"
+                    >
+                      <span className="truncate">
+                        <span className="font-mono text-secondary">{rec.issuedYear} A.F.</span> · {rec.edictTitle}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.2 rounded-sm font-label text-[10px] uppercase shrink-0 ${statusBadgeClasses(
+                          rec.status === 'executed' && world.year - rec.issuedYear > world.aiSettings.decisionIntervalYears
+                            ? 'historical'
+                            : rec.status
+                        )}`}
+                      >
+                        {rec.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           );
         })}
