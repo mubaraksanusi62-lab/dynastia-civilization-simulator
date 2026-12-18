@@ -271,7 +271,7 @@ function DynastiaAppInner() {
               budget.lastConsultedYear = next.year;
               budget.tokensUsed += r.tokensUsed;
               budget.estimatedCostUsd = Number((budget.estimatedCostUsd + r.estimatedCostUsd).toFixed(5));
-            } else if (r.rateLimited) {
+            } else if (r.rateLimited || r.permanentError) {
               km.aiConfig.cooldownUntilYear = next.year + 4;
             }
           }

@@ -43,7 +43,7 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
 }
 
 function isSupportedProvider(value: unknown): value is ServerProviderId {
-  return value === 'openrouter' || value === 'nvidia';
+  return value === 'openrouter' || value === 'nvidia' || value === 'grok' || value === 'glm5';
 }
 
 async function startServer() {
@@ -53,7 +53,7 @@ async function startServer() {
   app.use(express.json({ limit: '256kb' }));
 
   const decisionLimiter = createRateLimiter(120, 60_000);
-  const testLimiter = createRateLimiter(15, 60_000);
+  const testLimiter = createRateLimiter(25, 60_000);
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'dynastia-server' });
@@ -66,7 +66,7 @@ async function startServer() {
   app.get('/api/ai/models/:provider', async (req, res) => {
     const provider = req.params.provider;
     if (!isSupportedProvider(provider)) {
-      res.status(400).json({ error: 'Unsupported provider. Only openrouter and nvidia are supported.' });
+      res.status(400).json({ error: 'Unsupported provider. Supported providers: openrouter, nvidia, grok, glm5.' });
       return;
     }
     const models = await listProviderModels(provider);
@@ -76,7 +76,7 @@ async function startServer() {
   app.post('/api/ai/providers/test', testLimiter, async (req, res) => {
     const { provider, model } = (req.body ?? {}) as { provider?: unknown; model?: unknown };
     if (!isSupportedProvider(provider)) {
-      res.status(400).json({ ok: false, message: 'Unsupported provider. Only openrouter and nvidia are available.' });
+      res.status(400).json({ ok: false, message: 'Unsupported provider. Supported providers: openrouter, nvidia, grok, glm5.' });
       return;
     }
     const cleanModel = typeof model === 'string' && model.length <= 120 ? model.trim() : undefined;
@@ -91,7 +91,7 @@ async function startServer() {
       context?: unknown;
     };
     if (!isSupportedProvider(provider)) {
-      res.status(400).json({ ok: false, error: 'Unsupported AI provider. Only openrouter and nvidia are available.' });
+      res.status(400).json({ ok: false, error: 'Unsupported AI provider. Supported providers: openrouter, nvidia, grok, glm5.' });
       return;
     }
     if (typeof model !== 'string' || model.length === 0 || model.length > 140) {

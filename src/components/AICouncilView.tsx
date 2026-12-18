@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ensureKingdomAIBudget } from '../engine/aiScheduler';
+import { DEFAULT_MODEL_BY_PROVIDER, ensureKingdomAIBudget } from '../engine/aiScheduler';
 import { generateFallbackDecision, validateAndExecuteAIDecision } from '../engine/simulation';
 import { AIDecisionStatus, AIProviderId, WorldState } from '../engine/types';
 import { fetchProviderModels, requestKingdomAIDecision } from '../services/aiClient';
@@ -22,6 +22,18 @@ const DEFAULT_PROVIDER_MODELS: Record<AIProviderId, string[]> = {
     'qwen/qwen4-35b-a3b',
     'nvidia/nemotron-3.5-bolt-e4b',
     'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+  ],
+  grok: [
+    'grok-3',
+    'grok-3-mini',
+    'grok-4',
+    'grok-4-fast-non-reasoning',
+    'grok-4-fast-reasoning',
+  ],
+  glm5: [
+    'glm-5',
+    'glm-5-turbo',
+    'glm-5.1',
   ],
   local: ['dynastia-heuristic-v1'],
 };
@@ -50,11 +62,15 @@ export const AICouncilView: React.FC<AICouncilViewProps> = ({ world, onUpdateWor
     Promise.all([
       fetchProviderModels('openrouter'),
       fetchProviderModels('nvidia'),
-    ]).then(([o, n]) => {
+      fetchProviderModels('grok'),
+      fetchProviderModels('glm5'),
+    ]).then(([o, n, g, z]) => {
       if (!mounted) return;
       setModelCatalog((prev) => ({
         openrouter: o.length > 0 ? o : prev.openrouter,
         nvidia: n.length > 0 ? n : prev.nvidia,
+        grok: g.length > 0 ? g : prev.grok,
+        glm5: z.length > 0 ? z : prev.glm5,
         local: prev.local,
       }));
     });
@@ -72,8 +88,9 @@ export const AICouncilView: React.FC<AICouncilViewProps> = ({ world, onUpdateWor
     if (!k) return;
     if (patch.provider !== undefined) {
       k.aiConfig.provider = patch.provider;
-      k.aiConfig.model = modelCatalog[patch.provider]?.[0] ?? 'dynastia-heuristic-v1';
+      k.aiConfig.model = modelCatalog[patch.provider]?.[0] ?? DEFAULT_MODEL_BY_PROVIDER[patch.provider];
       k.aiConfig.enabled = patch.provider !== 'local';
+      k.aiConfig.cooldownUntilYear = undefined;
     }
     if (patch.model !== undefined) {
       k.aiConfig.model = patch.model;
@@ -117,7 +134,7 @@ export const AICouncilView: React.FC<AICouncilViewProps> = ({ world, onUpdateWor
             budget.lastConsultedYear = updated.year;
             budget.tokensUsed += res.tokensUsed;
             budget.estimatedCostUsd = Number((budget.estimatedCostUsd + res.estimatedCostUsd).toFixed(5));
-          } else if (res.rateLimited) {
+          } else if (res.rateLimited || res.permanentError) {
             km.aiConfig.cooldownUntilYear = updated.year + 4;
           }
         }
@@ -156,7 +173,7 @@ export const AICouncilView: React.FC<AICouncilViewProps> = ({ world, onUpdateWor
             AI Sovereign Council
           </h1>
           <p className="text-xs sm:text-sm text-on-surface-variant">
-            Assign OpenRouter, NVIDIA, or local heuristic AI models to each ruler and audit active vs. historical edicts.
+            Assign OpenRouter, NVIDIA, Grok (xAI), GLM-5 (Z.ai), or local heuristic AI models to each ruler and audit active vs. historical edicts.
           </p>
         </div>
 
@@ -244,6 +261,8 @@ export const AICouncilView: React.FC<AICouncilViewProps> = ({ world, onUpdateWor
                   >
                     <option value="openrouter">OpenRouter</option>
                     <option value="nvidia">NVIDIA</option>
+                    <option value="grok">Grok (xAI)</option>
+                    <option value="glm5">GLM-5 (Z.ai)</option>
                     <option value="local">Local Fallback</option>
                   </select>
                 </div>

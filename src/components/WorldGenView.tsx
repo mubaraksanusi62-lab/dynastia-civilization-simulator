@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { generateWorld } from '../engine/worldGen';
+import { DEFAULT_MODEL_BY_PROVIDER } from '../engine/aiScheduler';
 import {
   AIProviderId,
   ClimateType,
@@ -16,11 +17,7 @@ interface WorldGenViewProps {
   onStartWorld: (world: WorldState) => void;
 }
 
-const PROVIDER_DEFAULT_MODELS: Record<AIProviderId, string> = {
-  openrouter: 'qwen/qwen-2.5-72b-instruct',
-  nvidia: 'nvidia/nemotron-3.5-lightning-30b-a3b',
-  local: 'dynastia-heuristic-v1',
-};
+const PROVIDER_DEFAULT_MODELS: Record<AIProviderId, string> = DEFAULT_MODEL_BY_PROVIDER;
 
 export const WorldGenView: React.FC<WorldGenViewProps> = ({ onBack, onStartWorld }) => {
   const [config, setConfig] = useState<WorldConfig>({
@@ -37,12 +34,13 @@ export const WorldGenView: React.FC<WorldGenViewProps> = ({ onBack, onStartWorld
   });
 
   const [assignments, setAssignments] = useState<Record<number, { provider: AIProviderId; model: string }>>({
-    0: { provider: 'openrouter', model: 'qwen/qwen-2.5-72b-instruct' },
-    1: { provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' },
-    2: { provider: 'openrouter', model: 'deepseek/deepseek-chat' },
-    3: { provider: 'nvidia', model: 'qwen/qwen4-35b-a3b' },
-    4: { provider: 'local', model: 'dynastia-heuristic-v1' },
-    5: { provider: 'local', model: 'dynastia-heuristic-v1' },
+    0: { provider: 'openrouter', model: DEFAULT_MODEL_BY_PROVIDER.openrouter },
+    1: { provider: 'nvidia', model: DEFAULT_MODEL_BY_PROVIDER.nvidia },
+    2: { provider: 'grok', model: DEFAULT_MODEL_BY_PROVIDER.grok },
+    3: { provider: 'glm5', model: DEFAULT_MODEL_BY_PROVIDER.glm5 },
+    4: { provider: 'local', model: DEFAULT_MODEL_BY_PROVIDER.local },
+    5: { provider: 'openrouter', model: 'deepseek/deepseek-chat' },
+    6: { provider: 'nvidia', model: 'qwen/qwen4-35b-a3b' },
   });
 
   const [generatingStep, setGeneratingStep] = useState<string | null>(null);
@@ -461,6 +459,8 @@ export const WorldGenView: React.FC<WorldGenViewProps> = ({ onBack, onStartWorld
                       >
                         <option value="openrouter">OpenRouter</option>
                         <option value="nvidia">NVIDIA</option>
+                        <option value="grok">Grok (xAI)</option>
+                        <option value="glm5">GLM-5 (Z.ai)</option>
                         <option value="local">Local Fallback</option>
                       </select>
                       <input

@@ -51,7 +51,7 @@ test('procedural world generator is deterministic for the same seed and never as
   assert.ok(w1.chronicle.length >= 6);
 
   for (const k of w1.kingdoms) {
-    assert.ok(['openrouter', 'nvidia', 'local'].includes(k.aiConfig.provider));
+    assert.ok(['openrouter', 'nvidia', 'grok', 'glm5', 'local'].includes(k.aiConfig.provider));
     assert.ok(!k.aiConfig.model.toLowerCase().includes('gemini'));
   }
 });

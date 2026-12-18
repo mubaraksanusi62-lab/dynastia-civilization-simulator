@@ -72,7 +72,7 @@ export default defineConfig(() => {
               handler: 'NetworkOnly',
             },
             {
-              urlPattern: /^https:\/\/(openrouter\.ai|integrate\.api\.nvidia\.com)\/.*/i,
+              urlPattern: /^https:\/\/(openrouter\.ai|integrate\.api\.nvidia\.com|api\.x\.ai|api\.z\.ai)\/.*/i,
               handler: 'NetworkOnly',
             },
             {

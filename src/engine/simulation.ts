@@ -32,6 +32,7 @@ import {
 } from './politics';
 import { ensureKingdomStockpiles, stepResourcesAndDiscoveries } from './resources';
 import { SeededRNG } from './rng';
+import { isCloudProvider } from './aiScheduler';
 import { ensureSociety, stepSociety } from './society';
 import {
   DISCIPLINE_TOPICS,
@@ -418,10 +419,9 @@ function splitKingdomIndependence(world: WorldState, parent: Kingdom, rng: Seede
   parent.population = Math.max(30000, parent.population - transferredPop);
   breakaway.population = transferredPop;
 
-  const safeProvider: AIProviderId =
-    world.aiSettings.defaultProvider === 'openrouter' || world.aiSettings.defaultProvider === 'nvidia'
-      ? world.aiSettings.defaultProvider
-      : 'local';
+  const safeProvider: AIProviderId = isCloudProvider(world.aiSettings.defaultProvider)
+    ? world.aiSettings.defaultProvider
+    : 'local';
 
   const rebelKingdom: Kingdom = {
     id: newId,
@@ -2052,10 +2052,9 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       candidate.occupierId = null;
       candidate.isCapital = true;
       const newName = `Sovereignty of ${candidate.settlementName}`;
-      const safeProvider: AIProviderId =
-        world.aiSettings.defaultProvider === 'openrouter' || world.aiSettings.defaultProvider === 'nvidia'
-          ? world.aiSettings.defaultProvider
-          : 'local';
+      const safeProvider: AIProviderId = isCloudProvider(world.aiSettings.defaultProvider)
+        ? world.aiSettings.defaultProvider
+        : 'local';
       const newKingdom: Kingdom = {
         id: newId,
         name: newName,

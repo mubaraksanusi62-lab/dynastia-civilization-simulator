@@ -20,7 +20,7 @@ export interface ProviderStatusInfo {
   lastError: string | null;
 }
 
-export type ProvidersStatusMap = Record<'openrouter' | 'nvidia', ProviderStatusInfo>;
+export type ProvidersStatusMap = Partial<Record<Exclude<AIProviderId, 'local'>, ProviderStatusInfo>>;
 
 const clientCache = new Map<string, { year: number; decision: AIDecision; source: AIProviderId }>();
 
@@ -89,6 +89,7 @@ export interface KingdomAIDecisionResult {
   estimatedCostUsd: number;
   usedSecondary?: boolean;
   rateLimited?: boolean;
+  permanentError?: boolean;
   error?: string;
 }
 
@@ -155,13 +156,14 @@ export async function requestKingdomAIDecision(
 
   const errors: string[] = [];
   let sawRateLimit = false;
+  let sawPermanentError = false;
 
   // Step 1 & 2: Primary provider -> Configurable Secondary provider
   for (let i = 0; i < failoverChain.length; i++) {
     const attempt = failoverChain[i];
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 11000);
+      const timer = setTimeout(() => controller.abort(), 14000);
       const res = await fetch('/api/ai/ruler-decision', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -186,9 +188,11 @@ export async function requestKingdomAIDecision(
         tokensUsed?: number;
         estimatedCostUsd?: number;
         rateLimited?: boolean;
+        permanentError?: boolean;
         error?: string;
       };
       if (data.rateLimited) sawRateLimit = true;
+      if (data.permanentError) sawPermanentError = true;
 
       const validated = data.ok ? validateStructuredDecisionJson(data.decision) : null;
       if (validated) {
@@ -223,6 +227,7 @@ export async function requestKingdomAIDecision(
       tokensUsed: 0,
       estimatedCostUsd: 0,
       rateLimited: sawRateLimit,
+      permanentError: sawPermanentError,
       error: `${errors.join(' -> ')}; governed seamlessly via local strategy.`,
     };
   }
@@ -240,6 +245,7 @@ export async function requestKingdomAIDecision(
     tokensUsed: 0,
     estimatedCostUsd: 0,
     rateLimited: sawRateLimit,
+    permanentError: sawPermanentError,
     error: `${errors.join(' -> ')}; maintained last valid policy continuity.`,
   };
 }

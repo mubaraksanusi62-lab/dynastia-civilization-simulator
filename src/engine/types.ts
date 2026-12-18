@@ -1,4 +1,4 @@
-export type AIProviderId = 'openrouter' | 'nvidia' | 'local';
+export type AIProviderId = 'openrouter' | 'nvidia' | 'grok' | 'glm5' | 'local';
 
 export type PersonalityType =
   | 'diplomatic'
@@ -779,7 +779,7 @@ export interface AISettings {
   totalFallbackCalls: number;
   secondaryProvider?: AIProviderId;
   secondaryModel?: string;
-  providerHealth?: Record<'openrouter' | 'nvidia', ProviderHealthState>;
+  providerHealth?: Partial<Record<Exclude<AIProviderId, 'local'>, ProviderHealthState>>;
 }
 
 export interface WorldState {

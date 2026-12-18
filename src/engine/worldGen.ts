@@ -7,7 +7,7 @@ import { ensureKingdomStockpiles, initializeWorldMarketPrices, seedProvinceDepos
 import { SeededRNG } from './rng';
 import { ensureSociety } from './society';
 import { DISCIPLINE_TOPICS, ensureTechState, syncLegacyTechFromTree } from './tech';
-import { ensureKingdomAIBudget } from './aiScheduler';
+import { DEFAULT_MODEL_BY_PROVIDER, ensureKingdomAIBudget } from './aiScheduler';
 import {
   AIProviderId,
   AISettings,
@@ -127,11 +127,11 @@ const TRAIT_POOL = [
 ];
 
 const DEFAULT_AI_ASSIGNMENTS: Array<{ provider: AIProviderId; model: string }> = [
-  { provider: 'openrouter', model: 'qwen/qwen-2.5-72b-instruct' },
-  { provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' },
-  { provider: 'openrouter', model: 'deepseek/deepseek-chat' },
-  { provider: 'nvidia', model: 'qwen/qwen4-35b-a3b' },
-  { provider: 'local', model: 'dynastia-heuristic-v1' },
+  { provider: 'openrouter', model: DEFAULT_MODEL_BY_PROVIDER.openrouter },
+  { provider: 'nvidia', model: DEFAULT_MODEL_BY_PROVIDER.nvidia },
+  { provider: 'grok', model: DEFAULT_MODEL_BY_PROVIDER.grok },
+  { provider: 'glm5', model: DEFAULT_MODEL_BY_PROVIDER.glm5 },
+  { provider: 'local', model: DEFAULT_MODEL_BY_PROVIDER.local },
 ];
 
 type Point = [number, number];
@@ -605,13 +605,21 @@ export function generateWorld(config: WorldConfig, customAssignments?: Record<nu
             ? 'nvidia'
             : assignment.provider === 'nvidia'
             ? 'openrouter'
+            : assignment.provider === 'grok'
+            ? 'openrouter'
+            : assignment.provider === 'glm5'
+            ? 'nvidia'
             : 'local',
         secondaryModel:
           assignment.provider === 'openrouter'
-            ? 'nvidia/nemotron-3.5-lightning-30b-a3b'
+            ? DEFAULT_MODEL_BY_PROVIDER.nvidia
             : assignment.provider === 'nvidia'
-            ? 'qwen/qwen-2.5-72b-instruct'
-            : 'dynastia-heuristic-v1',
+            ? DEFAULT_MODEL_BY_PROVIDER.openrouter
+            : assignment.provider === 'grok'
+            ? DEFAULT_MODEL_BY_PROVIDER.openrouter
+            : assignment.provider === 'glm5'
+            ? DEFAULT_MODEL_BY_PROVIDER.nvidia
+            : DEFAULT_MODEL_BY_PROVIDER.local,
         enabled: assignment.provider !== 'local',
         lastDecisionYear: startYear,
         lastDecisionStatus: 'executed',

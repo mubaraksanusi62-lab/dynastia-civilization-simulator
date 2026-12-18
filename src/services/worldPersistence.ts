@@ -11,7 +11,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { ensureKingdomAIBudget } from '../engine/aiScheduler';
+import { DEFAULT_MODEL_BY_PROVIDER, ensureKingdomAIBudget } from '../engine/aiScheduler';
 import { ensureEconomy } from '../engine/economy';
 import { ensureHealth } from '../engine/health';
 import { markCollapsedCounterpartsInWorld, syncWorldMemoriesBaseline } from '../engine/memory';
@@ -46,7 +46,13 @@ function sanitizeId(raw: string): string {
 }
 
 function isAllowedProvider(value: unknown): value is AIProviderId {
-  return value === 'openrouter' || value === 'nvidia' || value === 'local';
+  return (
+    value === 'openrouter' ||
+    value === 'nvidia' ||
+    value === 'grok' ||
+    value === 'glm5' ||
+    value === 'local'
+  );
 }
 
 /**
@@ -58,12 +64,12 @@ export function migrateWorldState(raw: WorldState): WorldState {
 
   const rawDefaultProv = (world.aiSettings?.defaultProvider as unknown) ?? 'local';
   const safeDefaultProvider: AIProviderId = isAllowedProvider(rawDefaultProv) ? rawDefaultProv : 'local';
-  const defaultModel =
-    safeDefaultProvider === 'openrouter'
-      ? 'qwen/qwen-2.5-72b-instruct'
-      : safeDefaultProvider === 'nvidia'
-      ? 'nvidia/nemotron-3.5-lightning-30b-a3b'
-      : 'dynastia-heuristic-v1';
+  const defaultModel = DEFAULT_MODEL_BY_PROVIDER[safeDefaultProvider];
+
+  const rawSecondaryProv = world.aiSettings?.secondaryProvider as unknown;
+  const safeSecondaryProvider: AIProviderId | undefined = isAllowedProvider(rawSecondaryProv)
+    ? rawSecondaryProv
+    : undefined;
 
   world.aiSettings = {
     decisionIntervalYears: world.aiSettings?.decisionIntervalYears ?? 3,
@@ -73,6 +79,13 @@ export function migrateWorldState(raw: WorldState): WorldState {
       safeDefaultProvider === 'local' || !world.aiSettings?.defaultModel || world.aiSettings.defaultModel.toLowerCase().includes('gemini')
         ? defaultModel
         : world.aiSettings.defaultModel,
+    secondaryProvider: safeSecondaryProvider,
+    secondaryModel:
+      safeSecondaryProvider && world.aiSettings?.secondaryModel && !world.aiSettings.secondaryModel.toLowerCase().includes('gemini')
+        ? world.aiSettings.secondaryModel
+        : safeSecondaryProvider
+        ? DEFAULT_MODEL_BY_PROVIDER[safeSecondaryProvider]
+        : undefined,
     narratorModel:
       !world.aiSettings?.narratorModel || world.aiSettings.narratorModel.toLowerCase().includes('gemini')
         ? defaultModel
@@ -87,7 +100,7 @@ export function migrateWorldState(raw: WorldState): WorldState {
     const provider: AIProviderId = isAllowedProvider(rawProv) ? rawProv : 'local';
     const model =
       provider === 'local' || !k.aiConfig?.model || k.aiConfig.model.toLowerCase().includes('gemini')
-        ? 'dynastia-heuristic-v1'
+        ? DEFAULT_MODEL_BY_PROVIDER[provider]
         : k.aiConfig.model;
 
     const existingHistory = Array.isArray(k.aiConfig?.decisionHistory) ? k.aiConfig.decisionHistory : [];
@@ -128,7 +141,7 @@ export function migrateWorldState(raw: WorldState): WorldState {
       pendingDecision: k.aiConfig?.pendingDecision ?? null,
       decisionHistory: fallbackHistory,
       lastError: wasRemovedProvider
-        ? 'Migrated from deprecated Gemini provider to Local Fallback; select OpenRouter or NVIDIA to enable cloud AI.'
+        ? 'Migrated from deprecated Gemini provider to Local Fallback; select OpenRouter, NVIDIA, Grok, or GLM-5 to enable cloud AI.'
         : k.aiConfig?.lastError,
       consecutiveFailures: k.aiConfig?.consecutiveFailures ?? 0,
       cooldownUntilYear: k.aiConfig?.cooldownUntilYear,

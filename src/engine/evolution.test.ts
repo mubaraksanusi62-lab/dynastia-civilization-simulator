@@ -1,8 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateWorld } from './worldGen';
-import { stepSimulation } from './simulation';
-import { evaluateLeadershipConsultation, ensureKingdomAIBudget, validateStructuredDecisionJson, getEligibleFailoverChain } from './aiScheduler';
+import { applyGodIntervention, stepSimulation } from './simulation';
+import {
+  DEFAULT_MODEL_BY_PROVIDER,
+  ensureKingdomAIBudget,
+  evaluateLeadershipConsultation,
+  getEligibleFailoverChain,
+  isCloudProvider,
+  validateStructuredDecisionJson,
+} from './aiScheduler';
+import { migrateWorldState } from '../services/worldPersistence';
 import { ALL_GOVERNMENT_TYPES, evaluateInstitutionalCheck, getGovernmentRule, stepPoliticsAndInstitutions } from './politics';
 import { createInitialSociety } from './society';
 import { createInitialTechState, HISTORICAL_SUB_ERAS, EXTENDED_DISCIPLINES, TECH_CATALOG, stepTechnology } from './tech';
@@ -253,3 +261,54 @@ test('Part 8: 13 Medical Stages, Sanitation & Infectious Outbreaks impact popula
   }
   assert.ok(simWorld.kingdoms.every((km) => km.society && km.institutions && km.politics && km.techTree && km.economy && km.health && km.militaryExtended));
 });
+
+test('Grok (xAI) and GLM-5 (Z.ai) providers work across scheduler, failover chains, persistence, and kingdom creation', () => {
+  assert.equal(isCloudProvider('grok'), true);
+  assert.equal(isCloudProvider('glm5'), true);
+  assert.equal(isCloudProvider('local'), false);
+
+  const world = generateWorld(makeConfig());
+  const grokKingdom = world.kingdoms[0];
+  grokKingdom.aiConfig.enabled = true;
+  grokKingdom.aiConfig.provider = 'grok';
+  grokKingdom.aiConfig.model = DEFAULT_MODEL_BY_PROVIDER.grok;
+  grokKingdom.aiConfig.secondaryProvider = 'glm5';
+  grokKingdom.aiConfig.secondaryModel = DEFAULT_MODEL_BY_PROVIDER.glm5;
+  world.aiSettings.secondaryProvider = 'openrouter';
+  world.aiSettings.secondaryModel = DEFAULT_MODEL_BY_PROVIDER.openrouter;
+
+  // Periodic scheduled review should consult Grok
+  world.year = 1203;
+  world.aiSettings.decisionIntervalYears = 3;
+  ensureKingdomAIBudget(grokKingdom, 1200).lastConsultedYear = 1200;
+  const checkGrok = evaluateLeadershipConsultation(world, grokKingdom);
+  assert.equal(checkGrok.shouldCallAI, true);
+
+  // Failover chain respects Grok -> GLM-5 -> World Secondary (OpenRouter) without duplicates
+  const chain = getEligibleFailoverChain(grokKingdom, world);
+  assert.deepEqual(
+    chain.map((c) => c.provider),
+    ['grok', 'glm5', 'openrouter']
+  );
+
+  // Persistence preserves Grok and GLM-5 without reverting to local
+  world.aiSettings.defaultProvider = 'grok';
+  world.aiSettings.defaultModel = DEFAULT_MODEL_BY_PROVIDER.grok;
+  const glmKingdom = world.kingdoms[1];
+  glmKingdom.aiConfig.enabled = true;
+  glmKingdom.aiConfig.provider = 'glm5';
+  glmKingdom.aiConfig.model = DEFAULT_MODEL_BY_PROVIDER.glm5;
+
+  const migrated = migrateWorldState(world);
+  assert.equal(migrated.aiSettings.defaultProvider, 'grok');
+  assert.equal(migrated.kingdoms[0].aiConfig.provider, 'grok');
+  assert.equal(migrated.kingdoms[1].aiConfig.provider, 'glm5');
+  assert.equal(migrated.kingdoms[1].aiConfig.enabled, true);
+
+  // God Mode create_kingdom preserves grok/glm5 world default provider
+  const withNewKingdom = applyGodIntervention(migrated, { type: 'create_kingdom' });
+  const created = withNewKingdom.kingdoms[withNewKingdom.kingdoms.length - 1];
+  assert.equal(created.aiConfig.provider, 'grok');
+  assert.equal(created.aiConfig.enabled, true);
+});
+

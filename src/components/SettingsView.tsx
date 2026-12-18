@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
+import { DEFAULT_MODEL_BY_PROVIDER } from '../engine/aiScheduler';
 import { AIProviderId, WorldState } from '../engine/types';
 import {
   fetchProvidersStatus,
@@ -115,11 +116,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {(
             [
               { id: 'openrouter', title: 'OpenRouter' },
               { id: 'nvidia', title: 'NVIDIA NIM' },
+              { id: 'grok', title: 'Grok (xAI)' },
+              { id: 'glm5', title: 'GLM-5 (Z.ai)' },
             ] as const
           ).map((item) => {
             const info = providerStatus?.[item.id];
@@ -243,18 +246,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               const sec = e.target.value as AIProviderId;
               updateAISettings({
                 secondaryProvider: sec,
-                secondaryModel:
-                  sec === 'openrouter'
-                    ? 'qwen/qwen-2.5-72b-instruct'
-                    : sec === 'nvidia'
-                    ? 'nvidia/nemotron-3.5-lightning-30b-a3b'
-                    : 'dynastia-heuristic-v1',
+                secondaryModel: DEFAULT_MODEL_BY_PROVIDER[sec],
               });
             }}
             className="w-full bg-surface-container-high border border-outline-variant rounded px-3 py-1.5 font-mono text-sm text-on-surface"
           >
             <option value="nvidia">NVIDIA NIM</option>
             <option value="openrouter">OpenRouter</option>
+            <option value="grok">Grok (xAI)</option>
+            <option value="glm5">GLM-5 (Z.ai)</option>
             <option value="local">Local Heuristic Only</option>
           </select>
         </div>

@@ -1,5 +1,20 @@
 import { AIDecision, AIProviderId, Kingdom, KingdomAIBudget, WorldState } from './types';
 
+export const CLOUD_PROVIDER_IDS = ['openrouter', 'nvidia', 'grok', 'glm5'] as const;
+export type CloudAIProviderId = (typeof CLOUD_PROVIDER_IDS)[number];
+
+export function isCloudProvider(value: unknown): value is CloudAIProviderId {
+  return value === 'openrouter' || value === 'nvidia' || value === 'grok' || value === 'glm5';
+}
+
+export const DEFAULT_MODEL_BY_PROVIDER: Record<AIProviderId, string> = {
+  openrouter: 'qwen/qwen-2.5-72b-instruct',
+  nvidia: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+  grok: 'grok-3',
+  glm5: 'glm-5',
+  local: 'dynastia-heuristic-v1',
+};
+
 export interface ConsultationCheck {
   shouldCallAI: boolean;
   reason: string;
@@ -35,10 +50,8 @@ export function evaluateLeadershipConsultation(world: WorldState, k: Kingdom): C
   }
   const budget = ensureKingdomAIBudget(k, world.year);
 
-  const hasCloudProvider =
-    k.aiConfig.enabled && (k.aiConfig.provider === 'openrouter' || k.aiConfig.provider === 'nvidia');
-  const hasSecondaryCloud =
-    k.aiConfig.secondaryProvider === 'openrouter' || k.aiConfig.secondaryProvider === 'nvidia';
+  const hasCloudProvider = k.aiConfig.enabled && isCloudProvider(k.aiConfig.provider);
+  const hasSecondaryCloud = isCloudProvider(k.aiConfig.secondaryProvider);
 
   if (!hasCloudProvider && !hasSecondaryCloud) {
     return { shouldCallAI: false, reason: 'Local governance mode' };
@@ -146,16 +159,33 @@ export function validateStructuredDecisionJson(raw: unknown): AIDecision | null 
 
 export function getEligibleFailoverChain(k: Kingdom, world: WorldState): Array<{ provider: AIProviderId; model: string }> {
   const chain: Array<{ provider: AIProviderId; model: string }> = [];
-  if (k.aiConfig.enabled && (k.aiConfig.provider === 'openrouter' || k.aiConfig.provider === 'nvidia')) {
-    chain.push({ provider: k.aiConfig.provider, model: k.aiConfig.model });
-  }
-  const secProv = k.aiConfig.secondaryProvider ?? world.aiSettings.secondaryProvider;
-  const secModel = k.aiConfig.secondaryModel ?? world.aiSettings.secondaryModel;
-  if (secProv && (secProv === 'openrouter' || secProv === 'nvidia') && secProv !== k.aiConfig.provider) {
+  const seen = new Set<AIProviderId>();
+
+  if (k.aiConfig.enabled && isCloudProvider(k.aiConfig.provider)) {
     chain.push({
-      provider: secProv,
-      model: secModel || (secProv === 'openrouter' ? 'qwen/qwen-2.5-72b-instruct' : 'nvidia/nemotron-3.5-lightning-30b-a3b'),
+      provider: k.aiConfig.provider,
+      model: k.aiConfig.model || DEFAULT_MODEL_BY_PROVIDER[k.aiConfig.provider],
     });
+    seen.add(k.aiConfig.provider);
   }
+
+  const kingdomSec = k.aiConfig.secondaryProvider;
+  if (isCloudProvider(kingdomSec) && !seen.has(kingdomSec)) {
+    chain.push({
+      provider: kingdomSec,
+      model: k.aiConfig.secondaryModel || DEFAULT_MODEL_BY_PROVIDER[kingdomSec],
+    });
+    seen.add(kingdomSec);
+  }
+
+  const worldSec = world.aiSettings.secondaryProvider;
+  if (chain.length > 0 && isCloudProvider(worldSec) && !seen.has(worldSec)) {
+    chain.push({
+      provider: worldSec,
+      model: world.aiSettings.secondaryModel || DEFAULT_MODEL_BY_PROVIDER[worldSec],
+    });
+    seen.add(worldSec);
+  }
+
   return chain;
 }
