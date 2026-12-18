@@ -1,5 +1,12 @@
 import React from 'react';
-import { CIVILIZATION_AGES, DISCIPLINE_TOPICS, getAgeInfo } from '../engine/tech';
+import {
+  CIVILIZATION_AGES,
+  DISCIPLINE_TOPICS,
+  EXTENDED_DISCIPLINES,
+  getAgeInfo,
+  getSubEraInfo,
+  TECH_CATALOG,
+} from '../engine/tech';
 import { TechDiscipline, WorldState } from '../engine/types';
 
 interface TechnologyViewProps {
@@ -30,6 +37,9 @@ export const TechnologyView: React.FC<TechnologyViewProps> = ({
   if (!kingdom) return null;
 
   const currentAge = getAgeInfo(kingdom.techLevel);
+  const subEraIdx = kingdom.techTree?.subEraIndex ?? kingdom.techLevel * 3;
+  const subEraInfo = getSubEraInfo(subEraIdx);
+  const activeNode = TECH_CATALOG.find((n) => n.id === kingdom.techTree?.currentResearchId);
 
   const handleFundResearch = (discipline: TechDiscipline) => {
     if (kingdom.treasury < 300) return;
@@ -91,15 +101,21 @@ export const TechnologyView: React.FC<TechnologyViewProps> = ({
       <section className="bg-surface-container border border-outline-variant rounded-lg p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="font-label text-xs uppercase tracking-wider text-secondary">
-            Current Era · {currentAge.eraLabel}
+            Current Era · {currentAge.eraLabel} · Sub-Era {subEraInfo.index}/34: {subEraInfo.name}
           </div>
           <h2 className="font-headline text-2xl font-semibold text-on-surface mt-0.5">
-            {kingdom.name}: {currentAge.name}
+            {kingdom.name}: {subEraInfo.name}
           </h2>
-          <p className="text-xs sm:text-sm text-on-surface-variant mt-1">{currentAge.unlockSummary}</p>
+          <p className="text-xs sm:text-sm text-on-surface-variant mt-1">{subEraInfo.summary}</p>
           <p className="text-xs font-mono text-primary mt-2">
-            Active Focus: {kingdom.activeResearch} · Economy ×{currentAge.economyMultiplier.toFixed(2)} · Military ×
-            {currentAge.militaryMultiplier.toFixed(2)}
+            Active Focus: {activeNode ? activeNode.name : kingdom.activeResearch} · Rate{' '}
+            {kingdom.techTree?.researchPointsPerYear ?? 14} pts/yr · Diffused Techs:{' '}
+            {kingdom.techTree?.diffusedTechCount ?? 0}
+          </p>
+          <p className="text-[11px] font-mono text-on-surface-variant mt-1 tabular-nums">
+            Drivers: Education {kingdom.techTree?.educationAccess ?? 25}% · Institutions{' '}
+            {kingdom.techTree?.institutionSupport ?? 40}% · Skilled Labor {kingdom.techTree?.skilledLaborFactor ?? 20}% ·
+            Culture {kingdom.techTree?.culturalSupport ?? 50}%
           </p>
         </div>
 
@@ -190,6 +206,34 @@ export const TechnologyView: React.FC<TechnologyViewProps> = ({
           })}
         </div>
       </section>
+
+      {/* 20 Interconnected Scholarly & Industrial Disciplines */}
+      {kingdom.techTree && (
+        <section className="bg-surface-container border border-outline-variant rounded-lg p-4 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-headline text-lg font-semibold text-primary">
+              Twenty Interconnected Research Disciplines
+            </h2>
+            <span className="font-mono text-xs text-on-surface-variant tabular-nums">
+              {kingdom.techTree.unlockedTechIds.length}/{TECH_CATALOG.length} Milestones Unlocked
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2 text-xs">
+            {EXTENDED_DISCIPLINES.map((d) => {
+              const score = kingdom.techTree!.techScores[d.id] ?? 1;
+              return (
+                <div
+                  key={d.id}
+                  className="bg-surface-container-low border border-outline-variant rounded px-2.5 py-2 flex items-center justify-between gap-2"
+                >
+                  <span className="text-on-surface truncate">{d.label}</span>
+                  <span className="font-mono text-primary shrink-0 tabular-nums">{score}/34</span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 };

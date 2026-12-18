@@ -147,6 +147,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div className="text-xs font-mono text-secondary mt-1 truncate">
                     Default: {info?.defaultModel ?? '—'}
                   </div>
+                  {info && (
+                    <div className="text-[11px] font-mono text-on-surface-variant mt-1 tabular-nums">
+                      Calls: {info.calls} · 429s: {info.rateLimitedCount ?? 0} · Tokens: {(info.totalTokens ?? 0).toLocaleString()} (${(info.estimatedCostUsd ?? 0).toFixed(4)})
+                    </div>
+                  )}
                   {test && (
                     <div
                       className={`text-xs mt-1.5 ${
@@ -192,7 +197,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       {/* AI Pacing & Budget Controls */}
-      <section className="bg-surface-container border border-outline-variant rounded-lg p-4 grid grid-cols-1 md:grid-cols-3 gap-4">
+      <section className="bg-surface-container border border-outline-variant rounded-lg p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <div>
           <label htmlFor="ai-interval" className="block font-label text-xs text-on-surface-variant mb-1">
             AI Decision Interval (Years)
@@ -227,10 +232,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
         </div>
 
+        <div>
+          <label htmlFor="ai-secondary-provider" className="block font-label text-xs text-on-surface-variant mb-1">
+            Secondary Failover Provider
+          </label>
+          <select
+            id="ai-secondary-provider"
+            value={world.aiSettings.secondaryProvider ?? 'local'}
+            onChange={(e) => {
+              const sec = e.target.value as AIProviderId;
+              updateAISettings({
+                secondaryProvider: sec,
+                secondaryModel:
+                  sec === 'openrouter'
+                    ? 'qwen/qwen-2.5-72b-instruct'
+                    : sec === 'nvidia'
+                    ? 'nvidia/nemotron-3.5-lightning-30b-a3b'
+                    : 'dynastia-heuristic-v1',
+              });
+            }}
+            className="w-full bg-surface-container-high border border-outline-variant rounded px-3 py-1.5 font-mono text-sm text-on-surface"
+          >
+            <option value="nvidia">NVIDIA NIM</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="local">Local Heuristic Only</option>
+          </select>
+        </div>
+
         <div className="bg-surface-container-low border border-outline-variant rounded p-3 flex flex-col justify-center">
-          <div className="text-xs font-label text-on-surface-variant">Session Telemetry</div>
+          <div className="text-xs font-label text-on-surface-variant">Session Telemetry &amp; Budget</div>
           <div className="font-mono text-sm text-primary tabular-nums mt-0.5">
-            {world.aiSettings.totalApiCalls} Live API · {world.aiSettings.totalFallbackCalls} Local Fallback
+            {world.aiSettings.totalApiCalls} Live API · {world.aiSettings.totalFallbackCalls} Local
+          </div>
+          <div className="font-mono text-[11px] text-on-surface-variant tabular-nums">
+            {world.kingdoms
+              .reduce((s, k) => s + (k.aiConfig.budget?.tokensUsed ?? 0), 0)
+              .toLocaleString()}{' '}
+            tokens · $
+            {world.kingdoms
+              .reduce((s, k) => s + (k.aiConfig.budget?.estimatedCostUsd ?? 0), 0)
+              .toFixed(4)}
           </div>
         </div>
       </section>

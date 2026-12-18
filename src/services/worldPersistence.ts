@@ -11,8 +11,17 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import { ensureKingdomAIBudget } from '../engine/aiScheduler';
+import { ensureEconomy } from '../engine/economy';
+import { ensureHealth } from '../engine/health';
 import { markCollapsedCounterpartsInWorld, syncWorldMemoriesBaseline } from '../engine/memory';
+import { ensureMilitaryExtended } from '../engine/military';
+import { ensureInstitutions, ensurePolitics } from '../engine/politics';
+import { ensureKingdomStockpiles, initializeWorldMarketPrices, seedProvinceDeposits } from '../engine/resources';
+import { SeededRNG } from '../engine/rng';
 import { syncKingdomCapitals } from '../engine/simulation';
+import { ensureSociety } from '../engine/society';
+import { ensureTechState, syncLegacyTechFromTree } from '../engine/tech';
 import { AIDecisionRecord, AIProviderId, WorldState } from '../engine/types';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
@@ -105,6 +114,11 @@ export function migrateWorldState(raw: WorldState): WorldState {
     k.aiConfig = {
       provider,
       model,
+      secondaryProvider: isAllowedProvider(k.aiConfig?.secondaryProvider) ? k.aiConfig.secondaryProvider : undefined,
+      secondaryModel:
+        k.aiConfig?.secondaryModel && !k.aiConfig.secondaryModel.toLowerCase().includes('gemini')
+          ? k.aiConfig.secondaryModel
+          : undefined,
       enabled: provider === 'local' ? false : Boolean(k.aiConfig?.enabled),
       lastDecisionYear: k.aiConfig?.lastDecisionYear ?? world.year,
       lastDecisionStatus: k.aiConfig?.lastDecisionStatus ?? 'executed',
@@ -116,8 +130,33 @@ export function migrateWorldState(raw: WorldState): WorldState {
       lastError: wasRemovedProvider
         ? 'Migrated from deprecated Gemini provider to Local Fallback; select OpenRouter or NVIDIA to enable cloud AI.'
         : k.aiConfig?.lastError,
+      consecutiveFailures: k.aiConfig?.consecutiveFailures ?? 0,
+      cooldownUntilYear: k.aiConfig?.cooldownUntilYear,
+      lastValidDecision: k.aiConfig?.lastValidDecision,
+      budget: k.aiConfig?.budget,
+      lastAuthorityReview: k.aiConfig?.lastAuthorityReview,
     };
+
+    const owned = (world.territories ?? []).filter((t) => t.ownerId === k.id);
+    ensureKingdomAIBudget(k, world.year);
+    ensureKingdomStockpiles(k);
+    ensureTechState(k);
+    syncLegacyTechFromTree(k);
+    ensureSociety(k, owned);
+    ensureInstitutions(k, owned);
+    ensurePolitics(k, world.year);
+    ensureMilitaryExtended(k);
+    ensureEconomy(k);
+    ensureHealth(k);
   }
+
+  const depRng = new SeededRNG(`${world.config?.seed ?? 'AE'}_mig_dep`);
+  for (const t of world.territories ?? []) {
+    if (!t.deposits || t.deposits.length === 0) {
+      t.deposits = seedProvinceDeposits(t, world.config?.resources ?? 'balanced', depRng);
+    }
+  }
+  initializeWorldMarketPrices(world);
 
   syncKingdomCapitals(world);
   syncWorldMemoriesBaseline(world);

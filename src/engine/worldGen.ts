@@ -1,6 +1,13 @@
-import { SeededRNG } from './rng';
+import { ensureEconomy } from './economy';
+import { ensureHealth } from './health';
 import { syncWorldMemoriesBaseline } from './memory';
-import { DISCIPLINE_TOPICS } from './tech';
+import { ensureMilitaryExtended } from './military';
+import { ensureInstitutions, ensurePolitics, getGovernmentRule } from './politics';
+import { ensureKingdomStockpiles, initializeWorldMarketPrices, seedProvinceDeposits } from './resources';
+import { SeededRNG } from './rng';
+import { ensureSociety } from './society';
+import { DISCIPLINE_TOPICS, ensureTechState, syncLegacyTechFromTree } from './tech';
+import { ensureKingdomAIBudget } from './aiScheduler';
 import {
   AIProviderId,
   AISettings,
@@ -73,13 +80,21 @@ const PROVINCE_SUFFIXES = [
 ];
 
 const GOVERNMENTS: GovernmentType[] = [
-  'Monarchy',
-  'Republic',
+  'Absolute Monarchy',
+  'Constitutional Monarchy',
+  'Parliamentary Monarchy',
+  'Presidential Republic',
+  'Parliamentary Republic',
+  'Federal Republic',
   'Empire',
-  'Tribal Confederation',
-  'Theocracy',
   'Oligarchy',
-  'Military Dictatorship',
+  'Aristocratic Government',
+  'Theocracy',
+  'Military Junta',
+  'Dictatorship',
+  'One-Party State',
+  'Tribal Confederation',
+  'City-State',
 ];
 
 const PERSONALITIES: PersonalityType[] = [
@@ -403,7 +418,7 @@ export function generateWorld(config: WorldConfig, customAssignments?: Record<nu
       .filter(Boolean);
 
     const name = genTerritoryName();
-    return {
+    const baseTerr: Territory = {
       id: indexToTerritoryId.get(idx)!,
       name,
       ownerId: null,
@@ -422,6 +437,8 @@ export function generateWorld(config: WorldConfig, customAssignments?: Record<nu
       settlementName: name,
       isCapital: false,
     };
+    baseTerr.deposits = seedProvinceDeposits(baseTerr, config.resources, rng);
+    return baseTerr;
   });
 
   const terrById = new Map(territories.map((t) => [t.id, t]));
@@ -493,15 +510,7 @@ export function generateWorld(config: WorldConfig, customAssignments?: Record<nu
     cap.development = Math.max(cap.development, 4);
     cap.population = Math.round(cap.population * 1.45);
 
-    const titleMap: Record<GovernmentType, string> = {
-      Monarchy: 'King',
-      Republic: 'Consul',
-      Empire: 'Emperor',
-      'Tribal Confederation': 'High Chieftain',
-      Theocracy: 'Hierophant',
-      Oligarchy: 'Archon',
-      'Military Dictatorship': 'Marshal',
-    };
+    const govRule = getGovernmentRule(gov);
 
     const techTier = Math.max(1, Math.min(9, config.startingTechLevel));
     const abundMult = config.resources === 'abundant' ? 1.4 : config.resources === 'scarce' ? 0.7 : 1.0;
@@ -518,11 +527,11 @@ export function generateWorld(config: WorldConfig, customAssignments?: Record<nu
       capitalTerritoryId: cap.id,
       capitalName: preset.capital,
       government: gov,
-      successionLaw: gov === 'Republic' || gov === 'Oligarchy' ? 'Council Election' : 'Agnatic Primogeniture',
+      successionLaw: govRule.successionLaw,
       ruler: {
         id: `ruler_${id}`,
         name: `${rulerFirst} ${rulerDynasty}`,
-        title: titleMap[gov],
+        title: govRule.leaderTitle,
         age: rng.int(26, 56),
         dynasty: `House ${rulerDynasty}`,
         personality,
@@ -591,6 +600,18 @@ export function generateWorld(config: WorldConfig, customAssignments?: Record<nu
       aiConfig: {
         provider: assignment.provider,
         model: assignment.model,
+        secondaryProvider:
+          assignment.provider === 'openrouter'
+            ? 'nvidia'
+            : assignment.provider === 'nvidia'
+            ? 'openrouter'
+            : 'local',
+        secondaryModel:
+          assignment.provider === 'openrouter'
+            ? 'nvidia/nemotron-3.5-lightning-30b-a3b'
+            : assignment.provider === 'nvidia'
+            ? 'qwen/qwen-2.5-72b-instruct'
+            : 'dynastia-heuristic-v1',
         enabled: assignment.provider !== 'local',
         lastDecisionYear: startYear,
         lastDecisionStatus: 'executed',
@@ -706,6 +727,8 @@ export function generateWorld(config: WorldConfig, customAssignments?: Record<nu
     maxAiCallsPerCycle: 3,
     defaultProvider: 'local',
     defaultModel: 'dynastia-heuristic-v1',
+    secondaryProvider: 'nvidia',
+    secondaryModel: 'nvidia/nemotron-3.5-lightning-30b-a3b',
     narratorModel: 'dynastia-heuristic-v1',
     totalApiCalls: 0,
     totalFallbackCalls: 0,
@@ -715,7 +738,7 @@ export function generateWorld(config: WorldConfig, customAssignments?: Record<nu
   const uniqueSuffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   const world: WorldState = {
     id: `world_${config.seed.replace(/[^a-zA-Z0-9_-]/g, '')}_${uniqueSuffix}`,
-    saveVersion: 1,
+    saveVersion: 2,
     config,
     year: startYear,
     tickCount: 0,
@@ -732,6 +755,20 @@ export function generateWorld(config: WorldConfig, customAssignments?: Record<nu
     createdAt: now,
     updatedAt: now,
   };
+  initializeWorldMarketPrices(world);
+  for (const k of world.kingdoms) {
+    const owned = world.territories.filter((t) => t.ownerId === k.id);
+    ensureKingdomAIBudget(k, world.year);
+    ensureKingdomStockpiles(k);
+    ensureTechState(k);
+    syncLegacyTechFromTree(k);
+    ensureSociety(k, owned);
+    ensureInstitutions(k, owned);
+    ensurePolitics(k, world.year);
+    ensureMilitaryExtended(k);
+    ensureEconomy(k);
+    ensureHealth(k);
+  }
   syncWorldMemoriesBaseline(world);
   return world;
 }

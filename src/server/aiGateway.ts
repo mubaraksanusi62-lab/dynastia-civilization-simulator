@@ -3,17 +3,49 @@ export type ServerProviderId = 'openrouter' | 'nvidia';
 interface ProviderStats {
   calls: number;
   errors: number;
+  rateLimitedCount: number;
+  consecutiveFailures: number;
+  circuitOpenUntilMs: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
   lastLatencyMs: number | null;
   lastError: string | null;
 }
 
 const stats: Record<ServerProviderId, ProviderStats> = {
-  openrouter: { calls: 0, errors: 0, lastLatencyMs: null, lastError: null },
-  nvidia: { calls: 0, errors: 0, lastLatencyMs: null, lastError: null },
+  openrouter: {
+    calls: 0,
+    errors: 0,
+    rateLimitedCount: 0,
+    consecutiveFailures: 0,
+    circuitOpenUntilMs: 0,
+    totalTokens: 0,
+    estimatedCostUsd: 0,
+    lastLatencyMs: null,
+    lastError: null,
+  },
+  nvidia: {
+    calls: 0,
+    errors: 0,
+    rateLimitedCount: 0,
+    consecutiveFailures: 0,
+    circuitOpenUntilMs: 0,
+    totalTokens: 0,
+    estimatedCostUsd: 0,
+    lastLatencyMs: null,
+    lastError: null,
+  },
 };
 
 let openRouterModelsCache: { ts: number; models: string[] } | null = null;
 let nvidiaModelsCache: { ts: number; models: string[] } | null = null;
+
+// Short-TTL response cache and in-flight deduplication to avoid duplicate API spend
+const decisionResponseCache = new Map<string, { ts: number; decision: Record<string, unknown>; tokensUsed: number }>();
+const inflightRequests = new Map<
+  string,
+  Promise<{ ok: boolean; decision?: Record<string, unknown>; latencyMs: number; tokensUsed?: number; estimatedCostUsd?: number; rateLimited?: boolean; cached?: boolean; error?: string }>
+>();
 
 const CURATED_OPENROUTER_MODELS = [
   'qwen/qwen-2.5-72b-instruct',
@@ -126,7 +158,7 @@ async function fetchWithTimeoutAndRetry(
   url: string,
   init: RequestInit,
   timeoutMs = 10000,
-  retries = 1
+  retries = 2
 ): Promise<Response> {
   let lastErr: unknown = null;
   for (let attempt = 0; attempt <= retries; attempt++) {
@@ -138,16 +170,44 @@ async function fetchWithTimeoutAndRetry(
       if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 429)) {
         return res;
       }
+      if (res.status === 429 && attempt === retries) {
+        return res;
+      }
       lastErr = new Error(`HTTP ${res.status}`);
     } catch (err) {
       clearTimeout(timer);
       lastErr = err;
     }
     if (attempt < retries) {
-      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+      const jitter = Math.floor(Math.random() * 180);
+      const backoff = Math.min(2500, 400 * Math.pow(2, attempt) + jitter);
+      await new Promise((r) => setTimeout(r, backoff));
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error('Upstream request failed');
+}
+
+function recordProviderFailure(provider: ServerProviderId, message: string, rateLimited = false) {
+  const st = stats[provider];
+  st.errors += 1;
+  st.consecutiveFailures += 1;
+  st.lastError = message;
+  if (rateLimited) {
+    st.rateLimitedCount += 1;
+    st.circuitOpenUntilMs = Date.now() + 45_000;
+  } else if (st.consecutiveFailures >= 3) {
+    st.circuitOpenUntilMs = Date.now() + 30_000;
+  }
+}
+
+function recordProviderSuccess(provider: ServerProviderId, latencyMs: number, tokensUsed: number) {
+  const st = stats[provider];
+  st.consecutiveFailures = 0;
+  st.circuitOpenUntilMs = 0;
+  st.lastLatencyMs = latencyMs;
+  st.lastError = null;
+  st.totalTokens += tokensUsed;
+  st.estimatedCostUsd = Number((st.estimatedCostUsd + tokensUsed * 0.0000012).toFixed(6));
 }
 
 export async function testProviderConnectivity(
@@ -185,18 +245,15 @@ export async function testProviderConnectivity(
       const latencyMs = Date.now() - start;
       if (!res.ok) {
         const txt = await res.text();
-        stats.openrouter.errors += 1;
-        stats.openrouter.lastError = `OpenRouter ${res.status}: ${txt.slice(0, 120)}`;
-        return { ok: false, latencyMs, model: chosenModel, message: stats.openrouter.lastError };
+        recordProviderFailure('openrouter', `OpenRouter ${res.status}: ${txt.slice(0, 120)}`, res.status === 429);
+        return { ok: false, latencyMs, model: chosenModel, message: stats.openrouter.lastError! };
       }
-      stats.openrouter.lastLatencyMs = latencyMs;
-      stats.openrouter.lastError = null;
+      recordProviderSuccess('openrouter', latencyMs, 16);
       return { ok: true, latencyMs, model: chosenModel, message: 'OpenRouter gateway verified' };
     } catch (err) {
       const latencyMs = Date.now() - start;
       const msg = err instanceof Error ? err.message : 'OpenRouter error';
-      stats.openrouter.errors += 1;
-      stats.openrouter.lastError = msg;
+      recordProviderFailure('openrouter', msg, false);
       return { ok: false, latencyMs, model: chosenModel, message: msg };
     }
   }
@@ -229,18 +286,15 @@ export async function testProviderConnectivity(
     const latencyMs = Date.now() - start;
     if (!res.ok) {
       const txt = await res.text();
-      stats.nvidia.errors += 1;
-      stats.nvidia.lastError = `NVIDIA ${res.status}: ${txt.slice(0, 120)}`;
-      return { ok: false, latencyMs, model: chosenModel, message: stats.nvidia.lastError };
+      recordProviderFailure('nvidia', `NVIDIA ${res.status}: ${txt.slice(0, 120)}`, res.status === 429);
+      return { ok: false, latencyMs, model: chosenModel, message: stats.nvidia.lastError! };
     }
-    stats.nvidia.lastLatencyMs = latencyMs;
-    stats.nvidia.lastError = null;
+    recordProviderSuccess('nvidia', latencyMs, 16);
     return { ok: true, latencyMs, model: chosenModel, message: 'NVIDIA NIM endpoint verified' };
   } catch (err) {
     const latencyMs = Date.now() - start;
     const msg = err instanceof Error ? err.message : 'NVIDIA endpoint error';
-    stats.nvidia.errors += 1;
-    stats.nvidia.lastError = msg;
+    recordProviderFailure('nvidia', msg, false);
     return { ok: false, latencyMs, model: chosenModel, message: msg };
   }
 }
@@ -275,107 +329,177 @@ export async function requestRulerDecision(params: {
   provider: ServerProviderId;
   model: string;
   context: Record<string, unknown>;
-}): Promise<{ ok: boolean; decision?: Record<string, unknown>; latencyMs: number; error?: string }> {
-  const start = Date.now();
-  const systemPrompt =
-    'You are the sovereign AI ruler of a kingdom in DYNASTIA. Decide ONE strategic action based ONLY on your kingdom state, personality, resources, knownNeighbors, and strategicRecall (your historical memories, cultural ethos, rulerLens, and bilateral trust/resentment/fear/grievances/debts). Weigh past betrayals, alliances, and trauma through your personality—you may pursue revenge, honor old allies, deter feared rivals, or forgive former enemies when interests align. For diplomacy/war actions, set targetKingdomId to the exact neighbor id (e.g., "k_2") from knownNeighbors. Valid actions: construct_building, boost_agriculture, change_taxation, recruit_troops, research_tech, establish_trade, negotiate_alliance, demand_territory, declare_war, offer_peace, suppress_rebellion, expand_settlements, hold_steady. Return ONLY valid JSON matching {action, targetKingdomId?, buildingType?, taxRate?, discipline?, reasoning, edictTitle}. Keep reasoning under 25 words and edictTitle under 7 words.';
-  const userPrompt = `Current kingdom situation:\n${JSON.stringify(params.context)}`;
+}): Promise<{
+  ok: boolean;
+  decision?: Record<string, unknown>;
+  latencyMs: number;
+  tokensUsed?: number;
+  estimatedCostUsd?: number;
+  rateLimited?: boolean;
+  cached?: boolean;
+  error?: string;
+}> {
+  const now = Date.now();
+  const st = stats[params.provider];
+  if (st.circuitOpenUntilMs > now) {
+    const waitSec = Math.ceil((st.circuitOpenUntilMs - now) / 1000);
+    return {
+      ok: false,
+      latencyMs: 0,
+      rateLimited: true,
+      error: `${params.provider} circuit breaker open (${waitSec}s remaining); failing over cleanly.`,
+    };
+  }
 
-  if (params.provider === 'openrouter') {
-    if (!isKeyConfigured(process.env.OPENROUTER_API_KEY)) {
-      return { ok: false, latencyMs: Date.now() - start, error: 'OPENROUTER_API_KEY not configured on server' };
+  const dedupeKey = `${params.provider}:${params.model}:${JSON.stringify(params.context).slice(0, 600)}`;
+  const cached = decisionResponseCache.get(dedupeKey);
+  if (cached && now - cached.ts < 45_000) {
+    return {
+      ok: true,
+      decision: cached.decision,
+      latencyMs: 1,
+      tokensUsed: 0,
+      estimatedCostUsd: 0,
+      cached: true,
+    };
+  }
+
+  const pending = inflightRequests.get(dedupeKey);
+  if (pending) return pending;
+
+  const execPromise = (async () => {
+    const start = Date.now();
+    const systemPrompt =
+      'You are the supreme AI leadership (Level 1) of a civilization in DYNASTIA. Routine local administration is already handled by your Level 2 Government Institutions and Level 3 Society. Decide ONE high-impact strategic action based on your kingdom state, government authority profile, institutional recommendations, economy, health, technology era, personality, resources, knownNeighbors, and strategicRecall (historical memories & bilateral trust/resentment). For diplomacy/war actions, set targetKingdomId to the exact neighbor id from knownNeighbors. Valid actions: construct_building, boost_agriculture, change_taxation, recruit_troops, research_tech, establish_trade, negotiate_alliance, demand_territory, declare_war, offer_peace, suppress_rebellion, expand_settlements, hold_steady. Return ONLY valid JSON matching {action, targetKingdomId?, buildingType?, taxRate?, discipline?, reasoning, edictTitle}. Keep reasoning under 25 words and edictTitle under 7 words.';
+    const userPrompt = `Strategic national report:\n${JSON.stringify(params.context)}`;
+
+    if (params.provider === 'openrouter') {
+      if (!isKeyConfigured(process.env.OPENROUTER_API_KEY)) {
+        return { ok: false, latencyMs: Date.now() - start, error: 'OPENROUTER_API_KEY not configured on server' };
+      }
+      try {
+        stats.openrouter.calls += 1;
+        const res = await fetchWithTimeoutAndRetry('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
+            'X-Title': 'DYNASTIA',
+          },
+          body: JSON.stringify({
+            model: params.model || 'qwen/qwen-2.5-72b-instruct',
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+            response_format: { type: 'json_object' },
+            max_tokens: 280,
+          }),
+        });
+        const latencyMs = Date.now() - start;
+        if (!res.ok) {
+          const isRate = res.status === 429;
+          const msg = `OpenRouter HTTP ${res.status}`;
+          recordProviderFailure('openrouter', msg, isRate);
+          return { ok: false, latencyMs, rateLimited: isRate, error: msg };
+        }
+        const data = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+          usage?: { total_tokens?: number };
+        };
+        const content = data.choices?.[0]?.message?.content ?? '';
+        const parsed = extractJsonObject(content);
+        if (!parsed) {
+          recordProviderFailure('openrouter', 'Invalid JSON returned from OpenRouter', false);
+          return { ok: false, latencyMs, error: 'Invalid JSON returned from OpenRouter' };
+        }
+        const tokensUsed = data.usage?.total_tokens ?? 320;
+        recordProviderSuccess('openrouter', latencyMs, tokensUsed);
+        decisionResponseCache.set(dedupeKey, { ts: Date.now(), decision: parsed, tokensUsed });
+        if (decisionResponseCache.size > 150) {
+          const oldest = decisionResponseCache.keys().next().value;
+          if (oldest) decisionResponseCache.delete(oldest);
+        }
+        return {
+          ok: true,
+          decision: parsed,
+          latencyMs,
+          tokensUsed,
+          estimatedCostUsd: Number((tokensUsed * 0.0000012).toFixed(6)),
+        };
+      } catch (err) {
+        const latencyMs = Date.now() - start;
+        const msg = err instanceof Error ? err.message : 'OpenRouter error';
+        recordProviderFailure('openrouter', msg, false);
+        return { ok: false, latencyMs, error: msg };
+      }
+    }
+
+    // NVIDIA adapter
+    if (!isKeyConfigured(process.env.NVIDIA_API_KEY)) {
+      return { ok: false, latencyMs: Date.now() - start, error: 'NVIDIA_API_KEY not configured on server' };
     }
     try {
-      stats.openrouter.calls += 1;
-      const res = await fetchWithTimeoutAndRetry('https://openrouter.ai/api/v1/chat/completions', {
+      stats.nvidia.calls += 1;
+      const res = await fetchWithTimeoutAndRetry('https://integrate.api.nvidia.com/v1/chat/completions', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
-          'X-Title': 'DYNASTIA',
+          Authorization: `Bearer ${process.env.NVIDIA_API_KEY}`,
         },
         body: JSON.stringify({
-          model: params.model || 'qwen/qwen-2.5-72b-instruct',
+          model: params.model || 'nvidia/nemotron-3.5-lightning-30b-a3b',
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt },
           ],
-          response_format: { type: 'json_object' },
           max_tokens: 280,
         }),
       });
       const latencyMs = Date.now() - start;
       if (!res.ok) {
-        const msg = `OpenRouter HTTP ${res.status}`;
-        stats.openrouter.errors += 1;
-        stats.openrouter.lastError = msg;
-        return { ok: false, latencyMs, error: msg };
+        const isRate = res.status === 429;
+        const msg = `NVIDIA HTTP ${res.status}`;
+        recordProviderFailure('nvidia', msg, isRate);
+        return { ok: false, latencyMs, rateLimited: isRate, error: msg };
       }
-      const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-      const content = data.choices?.[0]?.message?.content ?? '';
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string }; text?: string }>;
+        output_text?: string;
+        usage?: { total_tokens?: number };
+      };
+      const content = data.choices?.[0]?.message?.content ?? data.choices?.[0]?.text ?? data.output_text ?? '';
       const parsed = extractJsonObject(content);
       if (!parsed) {
-        stats.openrouter.errors += 1;
-        return { ok: false, latencyMs, error: 'Invalid JSON returned from OpenRouter' };
+        recordProviderFailure('nvidia', 'Invalid JSON returned from NVIDIA endpoint', false);
+        return { ok: false, latencyMs, error: 'Invalid JSON returned from NVIDIA endpoint' };
       }
-      stats.openrouter.lastLatencyMs = latencyMs;
-      stats.openrouter.lastError = null;
-      return { ok: true, decision: parsed, latencyMs };
+      const tokensUsed = data.usage?.total_tokens ?? 300;
+      recordProviderSuccess('nvidia', latencyMs, tokensUsed);
+      decisionResponseCache.set(dedupeKey, { ts: Date.now(), decision: parsed, tokensUsed });
+      if (decisionResponseCache.size > 150) {
+        const oldest = decisionResponseCache.keys().next().value;
+        if (oldest) decisionResponseCache.delete(oldest);
+      }
+      return {
+        ok: true,
+        decision: parsed,
+        latencyMs,
+        tokensUsed,
+        estimatedCostUsd: Number((tokensUsed * 0.0000009).toFixed(6)),
+      };
     } catch (err) {
       const latencyMs = Date.now() - start;
-      const msg = err instanceof Error ? err.message : 'OpenRouter error';
-      stats.openrouter.errors += 1;
-      stats.openrouter.lastError = msg;
+      const msg = err instanceof Error ? err.message : 'NVIDIA error';
+      recordProviderFailure('nvidia', msg, false);
       return { ok: false, latencyMs, error: msg };
     }
-  }
+  })();
 
-  // NVIDIA adapter (supports standard chat completions & OpenAI-compatible NIM endpoints)
-  if (!isKeyConfigured(process.env.NVIDIA_API_KEY)) {
-    return { ok: false, latencyMs: Date.now() - start, error: 'NVIDIA_API_KEY not configured on server' };
-  }
+  inflightRequests.set(dedupeKey, execPromise);
   try {
-    stats.nvidia.calls += 1;
-    const res = await fetchWithTimeoutAndRetry('https://integrate.api.nvidia.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${process.env.NVIDIA_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: params.model || 'nvidia/nemotron-3.5-lightning-30b-a3b',
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-        max_tokens: 280,
-      }),
-    });
-    const latencyMs = Date.now() - start;
-    if (!res.ok) {
-      const msg = `NVIDIA HTTP ${res.status}`;
-      stats.nvidia.errors += 1;
-      stats.nvidia.lastError = msg;
-      return { ok: false, latencyMs, error: msg };
-    }
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string }; text?: string }>;
-      output_text?: string;
-    };
-    const content = data.choices?.[0]?.message?.content ?? data.choices?.[0]?.text ?? data.output_text ?? '';
-    const parsed = extractJsonObject(content);
-    if (!parsed) {
-      stats.nvidia.errors += 1;
-      return { ok: false, latencyMs, error: 'Invalid JSON returned from NVIDIA endpoint' };
-    }
-    stats.nvidia.lastLatencyMs = latencyMs;
-    stats.nvidia.lastError = null;
-    return { ok: true, decision: parsed, latencyMs };
-  } catch (err) {
-    const latencyMs = Date.now() - start;
-    const msg = err instanceof Error ? err.message : 'NVIDIA error';
-    stats.nvidia.errors += 1;
-    stats.nvidia.lastError = msg;
-    return { ok: false, latencyMs, error: msg };
+    return await execPromise;
+  } finally {
+    inflightRequests.delete(dedupeKey);
   }
 }

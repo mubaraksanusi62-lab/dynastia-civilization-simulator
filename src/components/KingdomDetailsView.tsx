@@ -1,4 +1,6 @@
 import React from 'react';
+import { MEDICAL_STAGES } from '../engine/health';
+import { ALL_GOVERNMENT_TYPES, getGovernmentRule } from '../engine/politics';
 import { getAgeInfo, INFRASTRUCTURE_INFO } from '../engine/tech';
 import { getKingdomTerritories, getTotalMilitaryPower } from '../engine/simulation';
 import { GovernmentType, InfrastructureType, Kingdom, WorldState } from '../engine/types';
@@ -26,15 +28,7 @@ const INFRA_KEYS: InfrastructureType[] = [
   'factories',
 ];
 
-const GOV_TYPES: GovernmentType[] = [
-  'Monarchy',
-  'Republic',
-  'Empire',
-  'Tribal Confederation',
-  'Theocracy',
-  'Oligarchy',
-  'Military Dictatorship',
-];
+const GOV_TYPES: GovernmentType[] = ALL_GOVERNMENT_TYPES;
 
 export const KingdomDetailsView: React.FC<KingdomDetailsViewProps> = ({
   world,
@@ -97,10 +91,19 @@ export const KingdomDetailsView: React.FC<KingdomDetailsViewProps> = ({
     const next = structuredClone(world);
     const target = next.kingdoms.find((k) => k.id === kingdom.id);
     if (!target) return;
+    const rule = getGovernmentRule(government);
     target.government = government;
+    target.successionLaw = rule.successionLaw;
+    target.ruler.title = rule.leaderTitle;
     target.stability = Math.max(15, target.stability - 4);
     onUpdateWorld(next);
   };
+
+  const discoveredDeposits = ownedTerrs
+    .flatMap((t) => t.deposits ?? [])
+    .filter((d) => d.discovered);
+  const medLabel =
+    MEDICAL_STAGES.find((m) => m.stage === kingdom.health?.medicalStage)?.label ?? 'Traditional Medicine';
 
   const statusBadge =
     kingdom.status === 'at_war'
@@ -411,6 +414,114 @@ export const KingdomDetailsView: React.FC<KingdomDetailsViewProps> = ({
           })}
         </div>
       </section>
+
+      {/* Institutions, Politics, Society, Economy & Public Health Summary */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <section className="bg-surface-container border border-outline-variant rounded-lg p-4 flex flex-col gap-2.5 text-xs">
+          <div className="flex items-center justify-between">
+            <h3 className="font-headline text-base font-semibold text-primary">Institutions &amp; Politics</h3>
+            <span className="font-mono text-[11px] text-secondary uppercase">
+              {kingdom.institutions?.authorityProfile.replace('_', ' ') ?? 'standard'}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2 font-mono tabular-nums">
+            <div className="bg-surface-container-low rounded px-2.5 py-1.5">
+              <div className="text-[10px] text-on-surface-variant">Approval</div>
+              <div className="text-on-surface">{kingdom.politics?.publicApproval ?? kingdom.happiness}%</div>
+            </div>
+            <div className="bg-surface-container-low rounded px-2.5 py-1.5">
+              <div className="text-[10px] text-on-surface-variant">Opposition</div>
+              <div className="text-on-surface">{kingdom.politics?.oppositionStrength ?? 25}%</div>
+            </div>
+            <div className="bg-surface-container-low rounded px-2.5 py-1.5">
+              <div className="text-[10px] text-on-surface-variant">Coup Risk</div>
+              <div className="text-on-surface">{kingdom.politics?.coupRisk ?? 8}%</div>
+            </div>
+            <div className="bg-surface-container-low rounded px-2.5 py-1.5">
+              <div className="text-[10px] text-on-surface-variant">Revolution Risk</div>
+              <div className="text-on-surface">{kingdom.politics?.revolutionRisk ?? 5}%</div>
+            </div>
+          </div>
+          {kingdom.politics?.governingCoalition && kingdom.politics.governingCoalition.length > 0 && (
+            <p className="text-on-surface-variant">
+              Coalition: <span className="text-on-surface">{kingdom.politics.governingCoalition.join(' + ')}</span>
+            </p>
+          )}
+          <p className="text-on-surface-variant">
+            Education: <span className="font-mono text-on-surface">{kingdom.society?.educationIndex ?? 30}%</span> · Skilled Labor:{' '}
+            <span className="font-mono text-on-surface">{kingdom.society?.skilledLaborShare ?? 20}%</span> · Gini:{' '}
+            <span className="font-mono text-on-surface">{kingdom.society?.inequalityGini ?? 35}</span>
+          </p>
+        </section>
+
+        <section className="bg-surface-container border border-outline-variant rounded-lg p-4 flex flex-col gap-2.5 text-xs">
+          <div className="flex items-center justify-between">
+            <h3 className="font-headline text-base font-semibold text-primary">Macroeconomy &amp; Sovereign Debt</h3>
+            <span className="px-1.5 py-0.5 rounded bg-surface-container-high font-mono text-[11px] text-primary">
+              Rating {kingdom.economy?.creditRating ?? 'A'}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2 font-mono tabular-nums">
+            <div className="bg-surface-container-low rounded px-2.5 py-1.5">
+              <div className="text-[10px] text-on-surface-variant">GDP</div>
+              <div className="text-on-surface">{(kingdom.economy?.gdp ?? 1000).toLocaleString()} g</div>
+            </div>
+            <div className="bg-surface-container-low rounded px-2.5 py-1.5">
+              <div className="text-[10px] text-on-surface-variant">Public Debt</div>
+              <div className="text-on-surface">{(kingdom.economy?.publicDebt ?? 0).toLocaleString()} g</div>
+            </div>
+            <div className="bg-surface-container-low rounded px-2.5 py-1.5">
+              <div className="text-[10px] text-on-surface-variant">Inflation / Unemp.</div>
+              <div className="text-on-surface">
+                {kingdom.economy?.inflationRate ?? 2.0}% / {kingdom.economy?.unemploymentRate ?? 5.5}%
+              </div>
+            </div>
+            <div className="bg-surface-container-low rounded px-2.5 py-1.5">
+              <div className="text-[10px] text-on-surface-variant">Interest / FX</div>
+              <div className="text-on-surface">
+                {kingdom.economy?.policyInterestRate ?? 4.5}% · {kingdom.economy?.exchangeRate ?? 1.0}x
+              </div>
+            </div>
+          </div>
+          <p className="text-on-surface-variant capitalize">
+            Banking: <span className="text-on-surface">{kingdom.economy?.bankingStage.replace(/_/g, ' ') ?? 'moneylenders'}</span>
+            {kingdom.economy?.inDefault ? ' · SOVEREIGN DEFAULT' : ''}
+          </p>
+        </section>
+
+        <section className="bg-surface-container border border-outline-variant rounded-lg p-4 flex flex-col gap-2.5 text-xs">
+          <div className="flex items-center justify-between">
+            <h3 className="font-headline text-base font-semibold text-primary">Public Health &amp; Deposits</h3>
+            <span className="font-mono text-[11px] text-secondary">
+              Stage {kingdom.health?.medicalStageIndex ?? 1}/13
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2 font-mono tabular-nums">
+            <div className="bg-surface-container-low rounded px-2.5 py-1.5">
+              <div className="text-[10px] text-on-surface-variant">Sanitation</div>
+              <div className="text-on-surface">{kingdom.health?.sanitation ?? 35}%</div>
+            </div>
+            <div className="bg-surface-container-low rounded px-2.5 py-1.5">
+              <div className="text-[10px] text-on-surface-variant">Health Capacity</div>
+              <div className="text-on-surface">{kingdom.health?.publicHealthCapacity ?? 30}%</div>
+            </div>
+            <div className="bg-surface-container-low rounded px-2.5 py-1.5">
+              <div className="text-[10px] text-on-surface-variant">Vaccine Coverage</div>
+              <div className="text-on-surface">{kingdom.health?.vaccinationCoverage ?? 0}%</div>
+            </div>
+            <div className="bg-surface-container-low rounded px-2.5 py-1.5">
+              <div className="text-[10px] text-on-surface-variant">Discovered Deposits</div>
+              <div className="text-on-surface">{discoveredDeposits.length} sites</div>
+            </div>
+          </div>
+          <p className="text-on-surface-variant">
+            Medicine: <span className="text-on-surface">{medLabel}</span>
+            {(kingdom.health?.activeOutbreaks.length ?? 0) > 0
+              ? ` · Outbreak: ${kingdom.health!.activeOutbreaks.map((o) => `${o.name} (${o.prevalencePct}%)`).join(', ')}`
+              : ' · No active outbreaks'}
+          </p>
+        </section>
+      </div>
     </div>
   );
 };

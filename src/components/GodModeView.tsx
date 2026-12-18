@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ALL_GOVERNMENT_TYPES } from '../engine/politics';
 import { applyGodIntervention } from '../engine/simulation';
 import {
   CitizenRole,
@@ -17,15 +18,7 @@ interface GodModeViewProps {
   onUpdateWorld: (next: WorldState) => void;
 }
 
-const GOVERNMENTS: GovernmentType[] = [
-  'Monarchy',
-  'Republic',
-  'Empire',
-  'Tribal Confederation',
-  'Theocracy',
-  'Oligarchy',
-  'Military Dictatorship',
-];
+const GOVERNMENTS: GovernmentType[] = ALL_GOVERNMENT_TYPES;
 
 const PERSONALITIES: PersonalityType[] = [
   'diplomatic',

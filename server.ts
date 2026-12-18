@@ -25,6 +25,7 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
     if (recent.length >= maxRequests) {
       res.status(429).json({
         ok: false,
+        rateLimited: true,
         error: 'Rate limit exceeded for AI gateway requests. Falling back to local strategy.',
         message: 'Rate limit exceeded. Please wait briefly before retesting.',
       });
@@ -51,7 +52,7 @@ async function startServer() {
   app.set('trust proxy', true);
   app.use(express.json({ limit: '256kb' }));
 
-  const decisionLimiter = createRateLimiter(45, 60_000);
+  const decisionLimiter = createRateLimiter(120, 60_000);
   const testLimiter = createRateLimiter(15, 60_000);
 
   app.get('/api/health', (_req, res) => {

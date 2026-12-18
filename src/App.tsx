@@ -5,6 +5,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { TitleMenuView } from './components/TitleMenuView';
 import { WorldMapView } from './components/WorldMapView';
+import { ensureKingdomAIBudget, evaluateLeadershipConsultation } from './engine/aiScheduler';
 import {
   generateFallbackDecision,
   stepSimulation,
@@ -209,25 +210,43 @@ function DynastiaAppInner() {
     aiBusyRef.current = true;
     try {
       const active = snapshot.kingdoms.filter((k) => k.status !== 'collapsed');
+      const isScheduledInterval = snapshot.year % Math.max(1, snapshot.aiSettings.decisionIntervalYears) === 0;
+
+      const evalMap = new Map(
+        active.map((k) => [k.id, evaluateLeadershipConsultation(snapshot, k)])
+      );
       const liveCandidates = active
-        .filter((k) => k.aiConfig.enabled && k.aiConfig.provider !== 'local')
+        .filter((k) => evalMap.get(k.id)?.shouldCallAI)
         .slice(0, snapshot.aiSettings.maxAiCallsPerCycle);
       const liveSet = new Set(liveCandidates.map((k) => k.id));
 
       const results = await Promise.all(
-        active.map(async (k) => {
-          if (liveSet.has(k.id)) {
-            const res = await requestKingdomAIDecision(snapshot, k.id);
-            return { kingdomId: k.id, ...res };
-          }
-          return {
-            kingdomId: k.id,
-            decision: generateFallbackDecision(snapshot, k.id),
-            usedFallback: true,
-            source: 'local' as const,
-            error: undefined,
-          };
-        })
+        active
+          .filter((k) => liveSet.has(k.id) || isScheduledInterval)
+          .map(async (k) => {
+            const consult = evalMap.get(k.id)!;
+            if (liveSet.has(k.id)) {
+              const res = await requestKingdomAIDecision(snapshot, k.id);
+              return {
+                kingdomId: k.id,
+                ...res,
+                consultedCloud: true,
+                consultReason: consult.reason,
+              };
+            }
+            return {
+              kingdomId: k.id,
+              decision: generateFallbackDecision(snapshot, k.id),
+              usedFallback: true,
+              source: 'local' as const,
+              tokensUsed: 0,
+              estimatedCostUsd: 0,
+              rateLimited: false,
+              error: undefined,
+              consultedCloud: false,
+              consultReason: consult.reason,
+            };
+          })
       );
 
       // Abort if user switched worlds while requests were in flight
@@ -242,6 +261,19 @@ function DynastiaAppInner() {
           const km = next.kingdoms.find((item) => item.id === r.kingdomId);
           if (km) {
             km.aiConfig.lastError = r.error;
+            if (!r.usedFallback) {
+              km.aiConfig.lastValidDecision = r.decision;
+            }
+            const budget = ensureKingdomAIBudget(km, next.year);
+            budget.lastConsultReason = r.consultReason;
+            if (r.consultedCloud && !r.usedFallback) {
+              budget.callsThisDecade += 1;
+              budget.lastConsultedYear = next.year;
+              budget.tokensUsed += r.tokensUsed;
+              budget.estimatedCostUsd = Number((budget.estimatedCostUsd + r.estimatedCostUsd).toFixed(5));
+            } else if (r.rateLimited) {
+              km.aiConfig.cooldownUntilYear = next.year + 4;
+            }
           }
           if (r.usedFallback) {
             next.aiSettings.totalFallbackCalls += 1;
@@ -259,7 +291,11 @@ function DynastiaAppInner() {
   const advanceOneYear = useCallback(() => {
     setWorld((prev) => {
       const stepped = stepSimulation(prev);
-      if (stepped.year % stepped.aiSettings.decisionIntervalYears === 0) {
+      const isScheduled = stepped.year % Math.max(1, stepped.aiSettings.decisionIntervalYears) === 0;
+      const hasEmergencyConsult = stepped.kingdoms.some(
+        (k) => k.status !== 'collapsed' && evaluateLeadershipConsultation(stepped, k).shouldCallAI
+      );
+      if (isScheduled || hasEmergencyConsult) {
         queueMicrotask(() => {
           runAICycle(stepped);
         });

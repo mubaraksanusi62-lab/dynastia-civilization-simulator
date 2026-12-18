@@ -1,3 +1,6 @@
+import { ensureKingdomAIBudget } from './aiScheduler';
+import { ensureEconomy, stepEconomy } from './economy';
+import { ensureHealth, stepPublicHealth } from './health';
 import {
   applyYearlyMemoryDecay,
   ensureDiplomaticMemoryEntry,
@@ -17,8 +20,28 @@ import {
   retrieveStrategicMemories,
   syncWorldMemoriesBaseline,
 } from './memory';
+import { ensureMilitaryExtended, stepMilitarySystem } from './military';
+import {
+  createInitialInstitutions,
+  createInitialPolitics,
+  ensureInstitutions,
+  ensurePolitics,
+  evaluateInstitutionalCheck,
+  getGovernmentRule,
+  stepPoliticsAndInstitutions,
+} from './politics';
+import { ensureKingdomStockpiles, stepResourcesAndDiscoveries } from './resources';
 import { SeededRNG } from './rng';
-import { DISCIPLINE_TOPICS, getAgeInfo, INFRASTRUCTURE_INFO } from './tech';
+import { ensureSociety, stepSociety } from './society';
+import {
+  DISCIPLINE_TOPICS,
+  ensureTechState,
+  getAgeInfo,
+  getSubEraInfo,
+  INFRASTRUCTURE_INFO,
+  stepTechnology,
+  syncLegacyTechFromTree,
+} from './tech';
 import {
   AIDecision,
   AIDecisionRecord,
@@ -63,7 +86,9 @@ export function getTotalMilitaryPower(k: Kingdom): number {
   const age = getAgeInfo(k.techLevel);
   const raw = k.military.infantry + k.military.cavalry * 1.55 + k.military.siege * 2.0 + k.military.navy * 32;
   const supplyFactor = k.resources.iron > 20 ? 1 : 0.78;
-  return Math.round(raw * age.militaryMultiplier * (0.5 + k.military.morale / 200) * supplyFactor);
+  const mx = k.militaryExtended;
+  const readinessMult = mx ? Math.max(0.7, Math.min(1.3, 0.72 + mx.readiness / 260 + mx.officerTraining / 450)) : 1.0;
+  return Math.round(raw * age.militaryMultiplier * (0.5 + k.military.morale / 200) * supplyFactor * readinessMult);
 }
 
 export function getKingdomTerritories(world: WorldState, kingdomId: string): Territory[] {
@@ -513,6 +538,16 @@ function splitKingdomIndependence(world: WorldState, parent: Kingdom, rng: Seede
   }
 
   world.kingdoms.push(rebelKingdom);
+  ensureKingdomAIBudget(rebelKingdom, world.year);
+  ensureKingdomStockpiles(rebelKingdom);
+  ensureTechState(rebelKingdom);
+  syncLegacyTechFromTree(rebelKingdom);
+  ensureSociety(rebelKingdom, [breakaway]);
+  ensureInstitutions(rebelKingdom, [breakaway]);
+  ensurePolitics(rebelKingdom, world.year);
+  ensureMilitaryExtended(rebelKingdom);
+  ensureEconomy(rebelKingdom);
+  ensureHealth(rebelKingdom);
   syncKingdomCapitals(world);
   syncWorldMemoriesBaseline(world);
   recordRebellionOrSecessionMemory({
@@ -616,12 +651,26 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
       k.resources.iron += k.infrastructure.factories * 10;
     }
 
+    // Level 2 & 3 + Resource Discovery + Economy + Public Health + Military Readiness
+    const { exportResourceIncome } = stepResourcesAndDiscoveries(world, k, owned, rng, addChronicle);
+    const { societyTaxBonus, researchLaborBonus, unrestPressure } = stepSociety(k, owned, famine);
+    const { institutionalEfficiency, civilWarTaxPenalty } = stepPoliticsAndInstitutions(
+      world,
+      k,
+      owned,
+      rng,
+      unrestPressure,
+      addChronicle
+    );
+    const { diseaseMortalityRate } = stepPublicHealth(world, k, owned, famine, rng, addChronicle);
+    stepMilitarySystem(world, k);
+
     // Trade bonuses
     const activeTradeCount = world.relations.filter(
       (r) => (r.kingdomAId === k.id || r.kingdomBId === k.id) && (r.treaty === 'trade' || r.treaty === 'alliance')
     ).length;
 
-    // Tax & treasury
+    // Tax & treasury via macroeconomy engine
     const taxBase =
       (k.population / 2400) *
       (k.taxRate / 12) *
@@ -633,7 +682,23 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
         (k.status === 'at_war' ? 1.4 : 1.0)
     );
     k.military.upkeep = armyUpkeep;
-    const netDelta = grossIncome - armyUpkeep;
+
+    const { netTreasuryDelta } = stepEconomy(
+      world,
+      k,
+      owned,
+      {
+        exportResourceIncome,
+        societyTaxBonus,
+        institutionalEfficiency,
+        civilWarTaxPenalty,
+        activeTradePartners: activeTradeCount,
+        armyUpkeep,
+        grossTaxBase: grossIncome,
+      },
+      addChronicle
+    );
+    const netDelta = netTreasuryDelta;
     k.lastTreasuryDelta = netDelta;
     k.treasury = Math.max(0, k.treasury + netDelta);
 
@@ -655,9 +720,8 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
       k.military.siege = Math.max(0, Math.round(k.military.siege * (1 - trimRate * 0.5)));
     }
 
-    // Population births / deaths / carrying-capacity logistics
+    // Population births / deaths / carrying-capacity logistics + epidemic mortality
     const capRatio = k.population / Math.max(1, carryingCap);
-    // Smooth logistic curve: positive below cap, 0 at cap, negative when overpopulated
     const logisticFactor = Math.max(-0.6, Math.min(1, 1 - Math.pow(capRatio, 1.35)));
     let growthRate =
       (0.0055 + k.infrastructure.hospitals * 0.0008 + k.disciplines.medicine * 0.0004) * logisticFactor;
@@ -667,6 +731,7 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
     if (famine) growthRate -= 0.028;
     if (k.status === 'at_war') growthRate -= 0.005;
     if (k.taxRate > 22) growthRate -= 0.004;
+    if (diseaseMortalityRate > 0) growthRate -= diseaseMortalityRate;
     if (blessed) growthRate += 0.006;
     if (cursed) growthRate -= 0.01;
     growthRate = Math.max(-0.045, Math.min(0.018, growthRate));
@@ -687,7 +752,7 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
       10,
       Math.min(
         98,
-        74 - taxPenalty - (famine ? 24 : 0) - (k.status === 'at_war' ? 7 : 0) + (blessed ? 14 : 0) - (cursed ? 18 : 0)
+        74 - taxPenalty - (famine ? 24 : 0) - (k.status === 'at_war' ? 7 : 0) - Math.round(unrestPressure * 0.5) + (blessed ? 14 : 0) - (cursed ? 18 : 0)
       )
     );
     k.happiness = Math.round(k.happiness * 0.75 + happinessTarget * 0.25);
@@ -699,45 +764,8 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
       (cursed ? 3 : 0);
     k.stability = Math.max(5, Math.min(100, k.stability + stabilityDelta));
 
-    // Technology Research
-    if (k.techLevel < 9) {
-      const sciOutput = Math.round(
-        12 +
-          k.infrastructure.universities * 12 +
-          k.infrastructure.workshops * 4 +
-          k.urbanization * 0.3 +
-          (k.stability > 60 ? 4 : 0)
-      );
-      k.techProgress += Math.max(3, Math.round(sciOutput * 0.38));
-      if (k.techProgress >= 100) {
-        k.techLevel += 1;
-        k.techProgress = k.techLevel >= 9 ? 100 : 0;
-        const newAge = getAgeInfo(k.techLevel);
-        const disc = rng.pick<TechDiscipline>(['agriculture', 'engineering', 'medicine', 'military', 'science']);
-        k.disciplines[disc] = Math.min(9, k.disciplines[disc] + 1);
-        k.activeResearch = rng.pick(DISCIPLINE_TOPICS[disc]);
-        recordDiscoveryOrBlessingMemory({
-          worldYear: world.year,
-          eventKey: `tech_${k.id}_${k.techLevel}`,
-          kingdom: k,
-          title: `Entered ${newAge.name}`,
-          summary: `Scholars in ${k.capitalName} achieved a breakthrough in ${disc}, ushering in ${newAge.eraLabel}.`,
-          location: k.capitalName,
-          tradition: `Academy of ${k.capitalName}`,
-        });
-        addChronicle(world, {
-          year: world.year,
-          type: 'discovery',
-          title: `${k.name} Enters the ${newAge.name}`,
-          description: `Scholars in ${k.capitalName} achieved a breakthrough, ushering in ${newAge.eraLabel}.`,
-          location: k.capitalName,
-          kingdomIds: [k.id],
-          consequence: `${newAge.unlockSummary}`,
-        });
-      }
-    } else {
-      k.techProgress = 100;
-    }
+    // 34-Era, 20-Discipline Technology Research & Cross-Border Diffusion
+    stepTechnology(world, k, researchLaborBonus, rng, addChronicle);
 
     // Ruler aging & succession
     k.ruler.age += 1;
@@ -1542,15 +1570,23 @@ export function validateAndExecuteAIDecision(
     }
   };
 
-  let usedDecision = rawDecision;
-  let result = execAction(rawDecision);
+  // Evaluate Level 1 proposal against Level 2 Institutional Authority Rules
+  const instCheck = evaluateInstitutionalCheck(world, k, rawDecision);
+  k.aiConfig.lastAuthorityReview = {
+    year: world.year,
+    outcome: instCheck.outcome,
+    body: instCheck.body,
+    note: instCheck.note,
+  };
+
+  let usedDecision = instCheck.decision;
+  let result: { ok: boolean; note: string; pending?: boolean; targetName?: string; resolvedTargetId?: string };
   const historyAdditions: AIDecisionRecord[] = [];
   let effectiveSource: AIProviderId = source;
 
-  if (!result.ok) {
-    // Log the rejected proposal explicitly so stale/invalid campaigns are never misrepresented as executed
+  if (instCheck.outcome === 'rejected' || instCheck.outcome === 'constitutional_crisis') {
     historyAdditions.push({
-      id: `dec_rej_${k.id}_${world.year}_${(k.aiConfig.decisionHistory?.length ?? 0) + 1}`,
+      id: `dec_inst_${k.id}_${world.year}_${(k.aiConfig.decisionHistory?.length ?? 0) + 1}`,
       action: rawDecision.action,
       edictTitle: rawDecision.edictTitle,
       reasoning: rawDecision.reasoning,
@@ -1561,16 +1597,44 @@ export function validateAndExecuteAIDecision(
       issuedYear: world.year,
       resolvedYear: world.year,
       status: 'rejected',
-      outcomeNote: result.note,
+      outcomeNote: `${instCheck.body}: ${instCheck.note}`,
       source,
     });
-
     usedDecision = generateFallbackDecision(world, kingdomId);
     effectiveSource = 'local';
     result = execAction(usedDecision);
+  } else {
+    result = execAction(usedDecision);
+    if (!result.ok) {
+      // Log the rejected proposal explicitly so stale/invalid campaigns are never misrepresented as executed
+      historyAdditions.push({
+        id: `dec_rej_${k.id}_${world.year}_${(k.aiConfig.decisionHistory?.length ?? 0) + 1}`,
+        action: rawDecision.action,
+        edictTitle: rawDecision.edictTitle,
+        reasoning: rawDecision.reasoning,
+        targetKingdomId: rawDecision.targetKingdomId,
+        buildingType: rawDecision.buildingType,
+        taxRate: rawDecision.taxRate,
+        discipline: rawDecision.discipline,
+        issuedYear: world.year,
+        resolvedYear: world.year,
+        status: 'rejected',
+        outcomeNote: result.note,
+        source,
+      });
+
+      usedDecision = generateFallbackDecision(world, kingdomId);
+      effectiveSource = 'local';
+      result = execAction(usedDecision);
+    } else if (instCheck.outcome === 'modified' || instCheck.outcome === 'delayed') {
+      result.note = `${result.note} (${instCheck.body}: ${instCheck.note})`;
+    }
   }
 
   const finalStatus = result.pending ? 'pending' : result.ok ? 'executed' : 'rejected';
+  if (result.ok) {
+    k.aiConfig.lastValidDecision = usedDecision;
+  }
   const finalRecord: AIDecisionRecord = {
     id: `dec_${k.id}_${world.year}_${(k.aiConfig.decisionHistory?.length ?? 0) + historyAdditions.length + 1}`,
     action: usedDecision.action,
@@ -1894,28 +1958,35 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       break;
     }
     case 'advance_tech': {
-      if (!target || target.status === 'collapsed' || target.techLevel >= 9) break;
-      target.techLevel += 1;
-      target.techProgress = 0;
-      const disc = rng.pick<TechDiscipline>(['agriculture', 'engineering', 'medicine', 'military', 'science']);
-      target.disciplines[disc] = Math.min(9, target.disciplines[disc] + 1);
-      target.activeResearch = rng.pick(DISCIPLINE_TOPICS[disc]);
-      const age = getAgeInfo(target.techLevel);
-      addChronicle(world, {
-        year: world.year,
-        type: 'discovery',
-        title: `${target.name} Elevated to ${age.name}`,
-        description: `Inspirational breakthroughs propelled ${target.capitalName} into ${age.eraLabel}.`,
-        location: target.capitalName,
-        kingdomIds: [target.id],
-        consequence: `${age.unlockSummary}`,
-      });
+      if (!target || target.status === 'collapsed') break;
+      const tree = ensureTechState(target);
+      if (tree.subEraIndex < 34) {
+        tree.subEraIndex += 1;
+        const subEra = getSubEraInfo(tree.subEraIndex);
+        tree.subEraName = subEra.name;
+        syncLegacyTechFromTree(target);
+        addChronicle(world, {
+          year: world.year,
+          type: 'discovery',
+          title: `${target.name} Elevated to ${subEra.name}`,
+          description: `Inspirational breakthroughs propelled ${target.capitalName} into the ${subEra.name} (Stage ${subEra.index}/34).`,
+          location: target.capitalName,
+          kingdomIds: [target.id],
+          consequence: `${subEra.summary}`,
+        });
+      }
       break;
     }
     case 'change_government': {
       if (!target || target.status === 'collapsed') break;
-      const nextGov = payload.government ?? 'Republic';
+      const nextGov = payload.government ?? 'Presidential Republic';
+      const govRule = getGovernmentRule(nextGov);
       target.government = nextGov;
+      target.successionLaw = govRule.successionLaw;
+      target.ruler.title = govRule.leaderTitle;
+      const ownedForGov = getKingdomTerritories(world, target.id);
+      target.institutions = createInitialInstitutions(target, ownedForGov);
+      target.politics = createInitialPolitics(target, world.year);
       target.stability = Math.max(20, target.stability - 8);
       addChronicle(world, {
         year: world.year,
@@ -1924,7 +1995,7 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
         description: `${target.name} reorganized its state apparatus into a ${nextGov}.`,
         location: target.capitalName,
         kingdomIds: [target.id],
-        consequence: `Government changed to ${nextGov}.`,
+        consequence: `Government changed to ${nextGov} (${govRule.profile}).`,
       });
       break;
     }
@@ -2071,6 +2142,16 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
         });
       }
       world.kingdoms.push(newKingdom);
+      ensureKingdomAIBudget(newKingdom, world.year);
+      ensureKingdomStockpiles(newKingdom);
+      ensureTechState(newKingdom);
+      syncLegacyTechFromTree(newKingdom);
+      ensureSociety(newKingdom, [candidate]);
+      ensureInstitutions(newKingdom, [candidate]);
+      ensurePolitics(newKingdom, world.year);
+      ensureMilitaryExtended(newKingdom);
+      ensureEconomy(newKingdom);
+      ensureHealth(newKingdom);
       syncKingdomCapitals(world);
       syncWorldMemoriesBaseline(world);
       addChronicle(world, {
@@ -2165,6 +2246,7 @@ export function buildScopedKingdomPromptContext(world: WorldState, kingdomId: st
       id: k.id,
       name: k.name,
       government: k.government,
+      authorityProfile: k.institutions?.authorityProfile ?? 'autocratic',
       population: k.population,
       treasury: k.treasury,
       taxRate: k.taxRate,
@@ -2173,7 +2255,35 @@ export function buildScopedKingdomPromptContext(world: WorldState, kingdomId: st
       stability: k.stability,
       happiness: k.happiness,
       techLevel: k.techLevel,
+      subEra: k.techTree?.subEraName ?? getAgeInfo(k.techLevel).name,
       militaryPower: getTotalMilitaryPower(k),
+      militaryDoctrine: k.militaryExtended?.doctrine,
+      nuclearProgram: k.militaryExtended?.nuclearProgram,
+      economy: k.economy
+        ? {
+            gdp: k.economy.gdp,
+            publicDebt: k.economy.publicDebt,
+            creditRating: k.economy.creditRating,
+            inflationRate: k.economy.inflationRate,
+            inDefault: k.economy.inDefault,
+          }
+        : undefined,
+      health: k.health
+        ? {
+            medicalStage: k.health.medicalStage,
+            activeOutbreaks: k.health.activeOutbreaks.map((o) => `${o.name} (${o.scale})`),
+          }
+        : undefined,
+      politicalClimate: k.politics
+        ? {
+            publicApproval: k.politics.publicApproval,
+            coupRisk: k.politics.coupRisk,
+            revolutionRisk: k.politics.revolutionRisk,
+          }
+        : undefined,
+      institutionalRecommendations: (k.institutions?.institutions ?? [])
+        .slice(0, 4)
+        .map((i) => `${i.label}: ${i.recommendation}`),
       infrastructure: k.infrastructure,
     },
     ruler: {

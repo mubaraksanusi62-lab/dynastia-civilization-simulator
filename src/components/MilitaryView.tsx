@@ -261,6 +261,24 @@ export const MilitaryView: React.FC<MilitaryViewProps> = ({ world, onUpdateWorld
                   </div>
                 </div>
 
+                {k.militaryExtended && (
+                  <div className="bg-surface-container-low border border-outline-variant/60 rounded px-2.5 py-2 text-[11px] flex flex-col gap-1">
+                    <div className="text-on-surface font-medium truncate">
+                      {k.militaryExtended.armamentTierName}
+                    </div>
+                    <div className="font-mono text-on-surface-variant flex flex-wrap justify-between gap-1 tabular-nums">
+                      <span>Ready {k.militaryExtended.readiness}%</span>
+                      <span>Ammo {k.militaryExtended.ammunitionReserves}%</span>
+                      <span>Logi {k.militaryExtended.logistics}%</span>
+                      <span className="uppercase text-secondary">
+                        {k.militaryExtended.nuclearProgram !== 'none'
+                          ? `Nuc: ${k.militaryExtended.nuclearProgram}`
+                          : k.militaryExtended.doctrine.replace(/_/g, ' ')}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between gap-2 pt-1 border-t border-outline-variant">
                   <span className="text-xs font-mono text-on-surface-variant tabular-nums">
                     Morale {k.military.morale}% · Upkeep {k.military.upkeep} g

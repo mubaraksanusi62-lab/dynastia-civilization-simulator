@@ -19,7 +19,19 @@ export type GovernmentType =
   | 'Tribal Confederation'
   | 'Theocracy'
   | 'Oligarchy'
-  | 'Military Dictatorship';
+  | 'Military Dictatorship'
+  | 'Absolute Monarchy'
+  | 'Constitutional Monarchy'
+  | 'Parliamentary Monarchy'
+  | 'Presidential Republic'
+  | 'Parliamentary Republic'
+  | 'Federal Republic'
+  | 'Aristocratic Government'
+  | 'Military Junta'
+  | 'Dictatorship'
+  | 'One-Party State'
+  | 'Revolutionary Government'
+  | 'City-State';
 
 export type TerrainType =
   | 'fertile'
@@ -31,6 +43,43 @@ export type TerrainType =
   | 'tundra';
 
 export type ResourceType = 'grain' | 'iron' | 'gold' | 'timber' | 'stone' | 'spices' | 'coal';
+
+export type ResourceIdExtended =
+  | 'food'
+  | 'fresh_water'
+  | 'timber'
+  | 'stone'
+  | 'clay'
+  | 'salt'
+  | 'copper'
+  | 'tin'
+  | 'iron'
+  | 'gold'
+  | 'silver'
+  | 'aluminium'
+  | 'coal'
+  | 'nickel'
+  | 'zinc'
+  | 'uranium'
+  | 'lithium'
+  | 'cobalt'
+  | 'rare_earths'
+  | 'petroleum'
+  | 'natural_gas'
+  | 'sulphur'
+  | 'phosphate';
+
+export interface TerritoryDeposit {
+  resource: ResourceIdExtended;
+  discovered: boolean;
+  discoveredYear?: number;
+  reserves: number;
+  maxReserves: number;
+  depletionRate: number;
+  extractionCost: number;
+  requiredSubEra: number;
+  strategicImportance: number; // 1..100
+}
 
 export type InfrastructureType =
   | 'farms'
@@ -45,6 +94,28 @@ export type InfrastructureType =
   | 'factories';
 
 export type TechDiscipline = 'agriculture' | 'engineering' | 'medicine' | 'military' | 'science';
+
+export type TechDisciplineExtended =
+  | 'agriculture'
+  | 'metallurgy'
+  | 'engineering'
+  | 'construction'
+  | 'mathematics'
+  | 'astronomy'
+  | 'medicine'
+  | 'chemistry'
+  | 'physics'
+  | 'energy'
+  | 'communications'
+  | 'transportation'
+  | 'manufacturing'
+  | 'computing'
+  | 'military'
+  | 'naval'
+  | 'aviation'
+  | 'space'
+  | 'biotechnology'
+  | 'artificial_intelligence';
 
 export type WorldSize = 'small' | 'standard' | 'colossal';
 export type TerrainDistribution = 'continental' | 'archipelago' | 'pangaea' | 'shattered_fjords';
@@ -83,6 +154,8 @@ export interface Territory {
   neighbors: string[];
   settlementName: string;
   isCapital: boolean;
+  deposits?: TerritoryDeposit[];
+  diseasePrevalencePct?: number;
 }
 
 export interface RiverPath {
@@ -123,9 +196,21 @@ export interface AIDecisionRecord {
   source: AIProviderId;
 }
 
+export interface KingdomAIBudget {
+  maxCallsPerDecade: number;
+  callsThisDecade: number;
+  decadeStartYear: number;
+  lastConsultedYear: number;
+  lastConsultReason: string;
+  tokensUsed: number;
+  estimatedCostUsd: number;
+}
+
 export interface KingdomAIConfig {
   provider: AIProviderId;
   model: string;
+  secondaryProvider?: AIProviderId;
+  secondaryModel?: string;
   enabled: boolean;
   lastDecisionYear: number;
   lastDecisionStatus: AIDecisionStatus;
@@ -135,6 +220,16 @@ export interface KingdomAIConfig {
   pendingDecision: AIDecisionRecord | null;
   decisionHistory: AIDecisionRecord[];
   lastError?: string;
+  consecutiveFailures?: number;
+  cooldownUntilYear?: number;
+  lastValidDecision?: AIDecision;
+  budget?: KingdomAIBudget;
+  lastAuthorityReview?: {
+    year: number;
+    outcome: 'approved' | 'modified' | 'rejected' | 'delayed' | 'constitutional_crisis';
+    body: string;
+    note: string;
+  };
 }
 
 export type MemoryLayer = 'national' | 'diplomatic' | 'dynastic' | 'cultural';
@@ -173,7 +268,7 @@ export interface HistoricalMemoryRecord {
   counterpartName?: string;
   location?: string;
   rulerName?: string;
-  importance: number; // 0..100 (decays gently with milestone floor)
+  importance: number; // 0..100
   baseImportance: number; // 10..100
   emotionalTone: MemoryTone;
 }
@@ -198,7 +293,7 @@ export interface DiplomaticMemoryEntry {
   rivalry: number; // 0..100
   grievances: string[];
   debts: string[];
-  debtBalance: number; // -100..100 (+ counterpart owes us, - we owe counterpart)
+  debtBalance: number;
   warsFought: number;
   treatiesBroken: number;
   lastUpdatedYear: number;
@@ -208,9 +303,9 @@ export interface DiplomaticMemoryEntry {
 }
 
 export interface CulturalMemoryProfile {
-  pride: number; // 0..100
-  trauma: number; // 0..100
-  nationalResentment: number; // 0..100
+  pride: number;
+  trauma: number;
+  nationalResentment: number;
   traditions: string[];
   sacredGrievances: string[];
   inheritedFromKingdoms: Array<{ id: string; name: string; year: number; note: string }>;
@@ -226,6 +321,250 @@ export interface KingdomMemoryState {
   dynasticSuccessionCount: number;
   processedEventKeys: string[];
   lastDecayYear: number;
+}
+
+export type InstitutionKind =
+  | 'parliament'
+  | 'cabinet'
+  | 'ministries'
+  | 'regional_governors'
+  | 'courts'
+  | 'central_bank'
+  | 'treasury'
+  | 'military_command'
+  | 'civil_service'
+  | 'intelligence'
+  | 'public_health'
+  | 'research_institutions';
+
+export interface InstitutionRecord {
+  kind: InstitutionKind;
+  label: string;
+  authority: number; // 0..100
+  efficiency: number; // 0..100
+  loyalty: number; // 0..100
+  fundingShare: number; // 0..100
+  activePolicy: string;
+  recommendation: string;
+}
+
+export interface InstitutionalState {
+  authorityProfile: 'autocratic' | 'semi_constitutional' | 'parliamentary' | 'federated' | 'council_consensus' | 'theocratic';
+  vetoPower: number; // 0..100
+  judicialIndependence: number; // 0..100
+  decentralization: number; // 0..100
+  eliteOpposition: number; // 0..100
+  constitutionalCrisisRisk: number; // 0..100
+  institutions: InstitutionRecord[];
+  lastInstitutionalAction?: string;
+}
+
+export type SocialGroupId =
+  | 'farmers'
+  | 'workers'
+  | 'merchants'
+  | 'aristocrats'
+  | 'military_personnel'
+  | 'religious'
+  | 'intellectuals'
+  | 'scientists'
+  | 'businesses'
+  | 'households';
+
+export interface SocialGroupMetrics {
+  sharePct: number;
+  wealthIndex: number; // 0..200
+  contentment: number; // 0..100
+  productivity: number; // 0..150
+  taxContribution: number; // gold/yr
+}
+
+export interface SocietyState {
+  groups: Record<SocialGroupId, SocialGroupMetrics>;
+  inequalityGini: number; // 0..100
+  skilledLaborShare: number; // 0..100
+  educationIndex: number; // 0..100
+  businessConfidence: number; // 0..100
+  unrestLevel: number; // 0..100
+  activeStrike: boolean;
+  regionalHarmony: number; // 0..100
+}
+
+export type PartyIdeology =
+  | 'conservative'
+  | 'liberal'
+  | 'nationalist'
+  | 'socialist'
+  | 'technocratic'
+  | 'clerical'
+  | 'militarist'
+  | 'separatist';
+
+export interface PoliticalParty {
+  id: string;
+  name: string;
+  ideology: PartyIdeology;
+  seatsPct: number; // 0..100
+  supportPct: number; // 0..100
+  inCoalition: boolean;
+}
+
+export interface PoliticalState {
+  parties: PoliticalParty[];
+  governingCoalition: string[];
+  cabinetMinisters: Array<{
+    portfolio: string;
+    ministerName: string;
+    partyName: string;
+    competence: number;
+    loyalty: number;
+  }>;
+  nextElectionYear: number | null;
+  lastElectionYear: number | null;
+  publicApproval: number; // 0..100
+  patronage: number; // 0..100
+  aristocraticPrivilege: number; // 0..100
+  oppositionStrength: number; // 0..100
+  protestIntensity: number; // 0..100
+  strikeIntensity: number; // 0..100
+  separatistPressure: number; // 0..100
+  coupRisk: number; // 0..100
+  revolutionRisk: number; // 0..100
+  civilWarActive: boolean;
+  regencyActive: boolean;
+  regencyEndsYear: number | null;
+  royalMarriages: Array<{ partnerKingdomId: string; partnerKingdomName: string; year: number }>;
+  dynasticRivals: string[];
+  institutionalStability: number; // 0..100
+}
+
+export interface TechState {
+  subEraIndex: number; // 1..34
+  subEraName: string;
+  unlockedTechIds: string[];
+  currentResearchId: string;
+  researchProgress: number; // 0..100
+  researchPointsPerYear: number;
+  educationAccess: number; // 0..100
+  institutionSupport: number; // 0..100
+  skilledLaborFactor: number; // 0..100
+  culturalSupport: number; // 0..100
+  diffusedTechCount: number;
+  techScores: Record<TechDisciplineExtended, number>;
+}
+
+export type MilitaryDoctrine =
+  | 'levy_horde'
+  | 'phalanx_wall'
+  | 'shock_cavalry'
+  | 'pike_and_shot'
+  | 'line_artillery'
+  | 'combined_arms'
+  | 'asymmetric_defense'
+  | 'strategic_deterrence'
+  | 'autonomous_precision';
+
+export interface MilitaryExtendedState {
+  armamentTierName: string;
+  navalClass: string;
+  aviationLevel: number; // 0..5
+  cyberEwLevel: number; // 0..5
+  doctrine: MilitaryDoctrine;
+  officerTraining: number; // 0..100
+  logistics: number; // 0..100
+  ammunitionReserves: number; // 0..100
+  equipmentMaintenance: number; // 0..100
+  industrialCapacity: number; // 0..100
+  conscriptionRate: number; // 1..15%
+  readiness: number; // 0..100
+  intelligenceCapability: number; // 0..100
+  deterrenceIndex: number; // 0..100
+  nuclearProgram: 'none' | 'research' | 'energy' | 'deterrent';
+  bioPreparedness: number; // 0..100
+  armsTreatySigned: boolean;
+}
+
+export type BankingStage =
+  | 'moneylenders'
+  | 'merchant_guilds'
+  | 'commercial_banks'
+  | 'central_bank'
+  | 'global_financial_markets';
+
+export interface BudgetAllocation {
+  military: number; // %
+  infrastructure: number; // %
+  research: number; // %
+  healthcare: number; // %
+  administration: number; // %
+}
+
+export interface EconomyState {
+  gdp: number;
+  domesticConsumption: number;
+  exportsValue: number;
+  importsValue: number;
+  tradeBalance: number;
+  inflationRate: number; // %
+  unemploymentRate: number; // %
+  productivity: number; // 0..200
+  industrialIndex: number; // 0..200
+  bankingStage: BankingStage;
+  currencyName: string;
+  exchangeRate: number; // relative to reference 1.0
+  policyInterestRate: number; // %
+  foreignReserves: number;
+  publicDebt: number;
+  sovereignBonds: number;
+  debtServiceAnnual: number;
+  creditRating: 'AAA' | 'AA' | 'A' | 'BBB' | 'BB' | 'B' | 'CCC' | 'D';
+  inDefault: boolean;
+  defaultCount: number;
+  sanctionsActiveOnUs: string[];
+  budget: BudgetAllocation;
+  financialCrisisActive: boolean;
+}
+
+export type MedicalStage =
+  | 'traditional_medicine'
+  | 'herbal_knowledge'
+  | 'early_surgery'
+  | 'public_sanitation'
+  | 'hospitals'
+  | 'anatomy'
+  | 'germ_theory'
+  | 'vaccination'
+  | 'modern_medicine'
+  | 'antibiotics'
+  | 'advanced_diagnostics'
+  | 'biotechnology'
+  | 'advanced_medical';
+
+export type DiseaseCategory = 'waterborne' | 'respiratory' | 'vector_borne' | 'foodborne' | 'endemic';
+
+export interface ActiveOutbreak {
+  id: string;
+  name: string;
+  category: DiseaseCategory;
+  scale: 'endemic' | 'epidemic' | 'pandemic';
+  startedYear: number;
+  prevalencePct: number;
+  mortalityRiskPct: number;
+  durationYears: number;
+}
+
+export interface HealthState {
+  medicalStage: MedicalStage;
+  medicalStageIndex: number; // 1..13
+  sanitation: number; // 0..100
+  publicHealthCapacity: number; // 0..100
+  vaccinationCoverage: number; // 0..100
+  treatmentAvailability: number; // 0..100
+  quarantinePolicy: 'none' | 'advisory' | 'regional' | 'strict';
+  healthcareSpendingPct: number; // 1..25
+  populationVulnerability: number; // 0..100
+  activeOutbreaks: ActiveOutbreak[];
+  cumulativeRecovered: number;
 }
 
 export interface Kingdom {
@@ -249,6 +588,7 @@ export interface Kingdom {
   food: number;
   foodDemand: number;
   resources: Record<ResourceType, number>;
+  stockpiles?: Partial<Record<ResourceIdExtended, number>>;
   military: {
     infantry: number;
     cavalry: number;
@@ -259,7 +599,7 @@ export interface Kingdom {
     generalName: string;
   };
   infrastructure: Record<InfrastructureType, number>;
-  techLevel: number; // 1..9 Civilization Age
+  techLevel: number; // 1..9 Legacy/Summary Civilization Age
   techProgress: number; // 0..100 towards next age
   activeResearch: string;
   disciplines: Record<TechDiscipline, number>; // 1..9
@@ -269,6 +609,13 @@ export interface Kingdom {
   influence: number; // 0..100
   aiConfig: KingdomAIConfig;
   memory?: KingdomMemoryState;
+  institutions?: InstitutionalState;
+  society?: SocietyState;
+  politics?: PoliticalState;
+  techTree?: TechState;
+  militaryExtended?: MilitaryExtendedState;
+  economy?: EconomyState;
+  health?: HealthState;
   blessedUntilYear: number;
   cursedUntilYear: number;
   lastPopGrowthPct: number;
@@ -412,6 +759,16 @@ export interface AIDecision {
   edictTitle: string;
 }
 
+export interface ProviderHealthState {
+  failures: number;
+  circuitOpenUntilMs: number;
+  totalCalls: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+  rateLimitedCount: number;
+  lastError?: string | null;
+}
+
 export interface AISettings {
   decisionIntervalYears: number;
   maxAiCallsPerCycle: number;
@@ -420,6 +777,9 @@ export interface AISettings {
   narratorModel: string;
   totalApiCalls: number;
   totalFallbackCalls: number;
+  secondaryProvider?: AIProviderId;
+  secondaryModel?: string;
+  providerHealth?: Record<'openrouter' | 'nvidia', ProviderHealthState>;
 }
 
 export interface WorldState {
@@ -438,6 +798,7 @@ export interface WorldState {
   wars: War[];
   chronicle: ChronicleEvent[];
   aiSettings: AISettings;
+  globalMarketPrices?: Partial<Record<ResourceIdExtended, number>>;
   createdAt: string;
   updatedAt: string;
 }

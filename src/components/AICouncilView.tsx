@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { ensureKingdomAIBudget } from '../engine/aiScheduler';
 import { generateFallbackDecision, validateAndExecuteAIDecision } from '../engine/simulation';
 import { AIDecisionStatus, AIProviderId, WorldState } from '../engine/types';
 import { fetchProviderModels, requestKingdomAIDecision } from '../services/aiClient';
@@ -108,6 +109,17 @@ export const AICouncilView: React.FC<AICouncilViewProps> = ({ world, onUpdateWor
         const km = updated.kingdoms.find((item) => item.id === k.id);
         if (km) {
           km.aiConfig.lastError = res.error;
+          const budget = ensureKingdomAIBudget(km, updated.year);
+          budget.lastConsultReason = 'Manual Council Convocation';
+          if (!res.usedFallback) {
+            km.aiConfig.lastValidDecision = res.decision;
+            budget.callsThisDecade += 1;
+            budget.lastConsultedYear = updated.year;
+            budget.tokensUsed += res.tokensUsed;
+            budget.estimatedCostUsd = Number((budget.estimatedCostUsd + res.estimatedCostUsd).toFixed(5));
+          } else if (res.rateLimited) {
+            km.aiConfig.cooldownUntilYear = updated.year + 4;
+          }
         }
         if (res.usedFallback) {
           fallbackCount += 1;
@@ -273,6 +285,15 @@ export const AICouncilView: React.FC<AICouncilViewProps> = ({ world, onUpdateWor
                   aria-label={`Custom model ID for ${k.name}`}
                   className="w-full bg-surface-container-low border border-outline-variant rounded px-2.5 py-1.5 font-mono text-xs text-on-surface"
                 />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-on-surface-variant bg-surface-container-low border border-outline-variant/60 rounded px-2.5 py-1.5">
+                <span>
+                  Budget: {k.aiConfig.budget?.callsThisDecade ?? 0}/{k.aiConfig.budget?.maxCallsPerDecade ?? 4} calls/10y · {(k.aiConfig.budget?.tokensUsed ?? 0).toLocaleString()} tok
+                </span>
+                <span>
+                  Failover: {(k.aiConfig.secondaryProvider ?? world.aiSettings.secondaryProvider ?? 'local').toUpperCase()} · {k.institutions?.authorityProfile?.replace('_', ' ') ?? 'standard'}
+                </span>
               </div>
 
               <div className="bg-surface-container-low border border-outline-variant rounded p-3 text-xs flex flex-col gap-1.5">
