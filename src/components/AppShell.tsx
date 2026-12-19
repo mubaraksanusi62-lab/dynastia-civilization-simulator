@@ -7,6 +7,7 @@ export type NavTab =
   | 'world'
   | 'kingdoms'
   | 'economy'
+  | 'demographics'
   | 'citizens'
   | 'diplomacy'
   | 'military'
@@ -36,6 +37,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: string; gold?: boolean
   { id: 'world', label: 'World Map', icon: 'public' },
   { id: 'kingdoms', label: 'Kingdoms', icon: 'fort' },
   { id: 'economy', label: 'Economy', icon: 'account_balance' },
+  { id: 'demographics', label: 'Demographics', icon: 'groups' },
   { id: 'citizens', label: 'Citizens', icon: 'person' },
   { id: 'diplomacy', label: 'Diplomacy', icon: 'handshake' },
   { id: 'military', label: 'Military', icon: 'swords' },
@@ -278,6 +280,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 [
                   { id: 'kingdoms', label: 'Kingdoms', icon: 'fort' },
                   { id: 'economy', label: 'Economy', icon: 'account_balance' },
+                  { id: 'demographics', label: 'Demographics', icon: 'groups' },
                   { id: 'citizens', label: 'Citizens', icon: 'person' },
                   { id: 'memory', label: 'Historical Memory', icon: 'menu_book' },
                   { id: 'technology', label: 'Tech', icon: 'science' },

@@ -1145,3 +1145,37 @@ export function retrieveStrategicMemories(
     neighborRecalls,
   };
 }
+
+export function recordDemographicMemory(params: {
+  worldYear: number;
+  eventKey: string;
+  kingdom: Kingdom;
+  title: string;
+  summary: string;
+  tone: MemoryTone;
+  importance?: number;
+  traumaDelta?: number;
+  prideDelta?: number;
+  tradition?: string;
+}): void {
+  const { worldYear, eventKey, kingdom, title, summary, tone, importance = 78, traumaDelta = 0, prideDelta = 0, tradition } = params;
+  const recorded = pushMemoryRecord(kingdom, {
+    eventKey,
+    year: worldYear,
+    layer: 'cultural',
+    category: 'demographics',
+    title,
+    summary,
+    importance,
+    emotionalTone: tone,
+    location: kingdom.capitalName,
+  });
+  if (!recorded) return;
+  const mem = ensureKingdomMemory(kingdom, worldYear);
+  if (traumaDelta !== 0) mem.cultural.trauma = clamp(mem.cultural.trauma + traumaDelta, 0, 100);
+  if (prideDelta !== 0) mem.cultural.pride = clamp(mem.cultural.pride + prideDelta, 0, 100);
+  if (tradition && !mem.cultural.traditions.includes(tradition) && mem.cultural.traditions.length < 8) {
+    mem.cultural.traditions.push(tradition);
+  }
+}
+

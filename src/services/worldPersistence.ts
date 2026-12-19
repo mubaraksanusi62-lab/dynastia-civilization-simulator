@@ -12,6 +12,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { DEFAULT_MODEL_BY_PROVIDER, ensureKingdomAIBudget } from '../engine/aiScheduler';
+import { ensureDemographics } from '../engine/demographics';
 import { ensureEconomy } from '../engine/economy';
 import { ensureHealth } from '../engine/health';
 import { ensureLivingEconomy } from '../engine/livingEconomy';
@@ -162,6 +163,7 @@ export function migrateWorldState(raw: WorldState): WorldState {
     ensureMilitaryExtended(k);
     ensureEconomy(k);
     ensureHealth(k);
+    ensureDemographics(k, owned, world.year);
     ensureLivingEconomy(k, owned, world.year, { isMigration: true });
   }
 

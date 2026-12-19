@@ -1,3 +1,4 @@
+import { ensureDemographics, syncProvinceDemographics } from './demographics';
 import { ensureEconomy } from './economy';
 import { ensureHealth } from './health';
 import { initializeLivingEconomy } from './livingEconomy';
@@ -767,6 +768,18 @@ export function generateWorld(config: WorldConfig, customAssignments?: Record<nu
   initializeWorldMarketPrices(world);
   for (const k of world.kingdoms) {
     const owned = world.territories.filter((t) => t.ownerId === k.id);
+    // Rebalance opening population against terrain/agricultural carrying capacity so realms do not spawn in immediate starvation
+    const terrainCaps: Record<string, number> = {
+      fertile: 130_000, plains: 100_000, forest: 78_000, hills: 72_000, mountains: 55_000, desert: 52_000, tundra: 48_000,
+    };
+    const baseCap = owned.reduce((s, t) => s + (terrainCaps[t.terrain] ?? 80_000), 0);
+    const climateMult = world.config.climate === 'monsoon' ? 1.06 : world.config.climate === 'arid' ? 0.85 : world.config.climate === 'glacial' ? 0.82 : 1.0;
+    const infraFactor = 1 + Math.min(0.45, k.infrastructure.farms * 0.06) + Math.min(0.27, k.disciplines.agriculture * 0.03) + Math.min(0.25, k.techLevel * 0.025);
+    const maxStartPop = Math.max(60_000, Math.round(baseCap * climateMult * infraFactor * 0.92));
+    if (k.population > maxStartPop) {
+      k.population = maxStartPop;
+      syncProvinceDemographics(k, owned, true);
+    }
     ensureKingdomAIBudget(k, world.year);
     ensureKingdomStockpiles(k);
     ensureTechState(k);
@@ -777,6 +790,7 @@ export function generateWorld(config: WorldConfig, customAssignments?: Record<nu
     ensureMilitaryExtended(k);
     ensureEconomy(k);
     ensureHealth(k);
+    ensureDemographics(k, owned, world.year);
     initializeLivingEconomy(k, owned, world.year);
   }
   syncWorldMemoriesBaseline(world);

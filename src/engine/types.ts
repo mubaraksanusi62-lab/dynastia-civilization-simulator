@@ -158,6 +158,10 @@ export interface Territory {
   isCapital: boolean;
   deposits?: TerritoryDeposit[];
   diseasePrevalencePct?: number;
+  urbanPopulation?: number;
+  ruralPopulation?: number;
+  displacedPopulation?: number;
+  housingPressurePct?: number;
 }
 
 export interface RiverPath {
@@ -248,7 +252,8 @@ export type MemoryCategory =
   | 'succession'
   | 'collapse'
   | 'discovery'
-  | 'economy';
+  | 'economy'
+  | 'demographics';
 
 export type MemoryTone =
   | 'pride'
@@ -570,6 +575,148 @@ export interface HealthState {
   cumulativeRecovered: number;
 }
 
+export type AgeCohortId =
+  | 'infants'       // 0-4
+  | 'children'      // 5-14
+  | 'young_adults'  // 15-24
+  | 'adults'        // 25-44
+  | 'mature_adults' // 45-64
+  | 'elderly';      // 65+
+
+export interface DemographicCohortState {
+  id: AgeCohortId;
+  label: string;
+  ageRange: string;
+  count: number;
+  sharePct: number;
+}
+
+export interface MigrationFlowBreakdown {
+  internalMoved: number;
+  voluntaryIn: number;
+  voluntaryOut: number;
+  refugeesIn: number;
+  refugeesOut: number;
+  displacedCount: number;
+  returnedCount: number;
+  netMigration: number;
+}
+
+export type DemographicPolicyFocus =
+  | 'healthcare'
+  | 'sanitation'
+  | 'housing'
+  | 'immigration_open'
+  | 'immigration_restrict'
+  | 'family_support'
+  | 'education'
+  | 'employment'
+  | 'refugee_aid';
+
+export interface DemographicPolicyState {
+  immigrationPolicy: 'open' | 'balanced' | 'restricted';
+  familySupportLevel: number; // 0..100
+  sanitationInitiative: number; // 0..100
+  housingProgramLevel: number; // 0..100
+  refugeeAidLevel: number; // 0..100
+  culturalFertilityNorm: number; // 0.75..1.25
+  lastPolicyYear: number;
+}
+
+export interface DemographicHistoryPoint {
+  year: number;
+  totalPop: number;
+  growthPct: number;
+  birthRate: number; // per 1,000
+  deathRate: number; // per 1,000
+  fertilityRate: number; // TFR (births per woman)
+  lifeExpectancy: number; // years
+  infantMortality: number; // per 1,000 live births
+  urbanizationPct: number;
+  dependencyRatioPct: number;
+  netMigration: number;
+  elderlySharePct: number;
+}
+
+export interface MigrationHistoryEntry {
+  year: number;
+  kind: 'internal' | 'voluntary' | 'refugee' | 'displacement' | 'return';
+  direction: 'in' | 'out' | 'internal';
+  count: number;
+  counterpartName: string;
+  reason: string;
+}
+
+export interface DemographicState {
+  schemaVersion: number;
+  cohorts: Record<AgeCohortId, DemographicCohortState>;
+  // Vital statistics (annual)
+  birthsThisYear: number;
+  deathsThisYear: number;
+  birthRatePer1000: number;
+  deathRatePer1000: number;
+  totalFertilityRate: number; // births per woman
+  lifeExpectancyYears: number;
+  infantMortalityPer1000: number;
+  maternalMortalityPer100k: number;
+  naturalIncreaseThisYear: number;
+  householdFormationRatePct: number;
+  estimatedHouseholds: number;
+  // Structure & labor
+  reproductiveAgePop: number;
+  workingAgePop: number; // 15-64
+  laborForceCount: number;
+  laborForceParticipationPct: number;
+  dependencyRatioPct: number; // (0-14 + 65+) / (15-64) * 100
+  youthSharePct: number; // 0-24 %
+  elderlySharePct: number; // 65+ %
+  // Living conditions & health drivers (0..100)
+  nutritionIndex: number;
+  waterSanitationAccess: number;
+  healthcareAccess: number;
+  housingPressureIndex: number;
+  educationDemandIndex: number;
+  healthcareDemandIndex: number;
+  pensionPressureIndex: number;
+  youthUnemploymentRisk: number;
+  serviceOverloadPct: number;
+  ruralPopulation: number;
+  urbanPopulation: number;
+  // Migration, displacement & war scars
+  migration: MigrationFlowBreakdown;
+  refugeePopulation: number;
+  displacedPopulation: number;
+  recentInflowPressure: number; // 0..100 temporary destination strain
+  migrationTensionPct: number; // 0..100 political friction
+  warCasualtiesThisYear: number;
+  civilianWarDeathsThisYear: number;
+  disasterDeathsThisYear: number;
+  missingGenerationDrag: number; // 0..35 persisting war cohort scar
+  postWarBabyBoomYears: number; // remaining baby-boom boost years
+  // Cumulative counters for audit & memory
+  cumulativeBirths: number;
+  cumulativeDeaths: number;
+  cumulativeWarDeaths: number;
+  cumulativeDisasterDeaths: number;
+  cumulativeNetMigration: number;
+  // Persistent state, policies & bounded history
+  famineStreakYears: number;
+  boomStreakYears: number;
+  lastMajorEventYearByKind: Record<string, number>;
+  policies: DemographicPolicyState;
+  diagnosticSummary: string;
+  history: DemographicHistoryPoint[]; // bounded <= 60
+  migrationHistory: MigrationHistoryEntry[]; // bounded <= 24
+  lastAudit: {
+    cohortSum: number;
+    provinceSum: number;
+    kingdomTotal: number;
+    cohortDelta: number;
+    provinceDelta: number;
+    valid: boolean;
+  };
+}
+
 export interface Kingdom {
   id: string;
   name: string;
@@ -620,6 +767,7 @@ export interface Kingdom {
   economy?: EconomyState;
   economyV2?: LivingEconomyState;
   health?: HealthState;
+  demographics?: DemographicState;
   blessedUntilYear: number;
   cursedUntilYear: number;
   lastPopGrowthPct: number;
@@ -725,7 +873,8 @@ export type ChronicleEventType =
   | 'rebellion'
   | 'god_mode'
   | 'succession'
-  | 'economy';
+  | 'economy'
+  | 'demographics';
 
 export interface ChronicleEvent {
   id: string;
@@ -758,6 +907,7 @@ export type AIActionType =
   | 'anti_corruption_drive'
   | 'subsidize_industry'
   | 'impose_tariff'
+  | 'demographic_policy'
   | 'hold_steady';
 
 export interface AIDecision {
@@ -767,6 +917,7 @@ export interface AIDecision {
   taxRate?: number;
   discipline?: TechDiscipline;
   budgetFocus?: 'military' | 'infrastructure' | 'education' | 'healthcare' | 'welfare' | 'research' | 'austerity' | 'anti_corruption';
+  demographicFocus?: DemographicPolicyFocus;
   bondAmount?: number;
   tariffRate?: number;
   reasoning: string;

@@ -41,6 +41,9 @@ const DiplomacyView = lazy(() =>
 const EconomyDashboardView = lazy(() =>
   import('./components/EconomyDashboardView').then((m) => ({ default: m.EconomyDashboardView }))
 );
+const PopulationView = lazy(() =>
+  import('./components/PopulationView').then((m) => ({ default: m.PopulationView }))
+);
 const GodModeView = lazy(() =>
   import('./components/GodModeView').then((m) => ({ default: m.GodModeView }))
 );
@@ -475,6 +478,16 @@ function DynastiaAppInner() {
         {activeTab === 'economy' && (
           <EconomyDashboardView
             key={`econ_${world.id}`}
+            world={world}
+            selectedKingdomId={resolvedKingdomId}
+            onSelectKingdom={setSelectedKingdomId}
+            onUpdateWorld={setWorld}
+          />
+        )}
+
+        {activeTab === 'demographics' && (
+          <PopulationView
+            key={`demo_${world.id}`}
             world={world}
             selectedKingdomId={resolvedKingdomId}
             onSelectKingdom={setSelectedKingdomId}

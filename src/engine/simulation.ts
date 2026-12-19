@@ -1,5 +1,19 @@
 import { applyTreasuryTransfer } from './accounting';
 import { ensureKingdomAIBudget } from './aiScheduler';
+import {
+  applyDemographicDisasterDeaths,
+  applyDemographicPolicy,
+  applyWarDemographicCasualties,
+  buildDemographicPromptBrief,
+  ensureDemographics,
+  reconcileCohortsToTotal,
+  refreshDerivedDemographicMetrics,
+  stepDemographics,
+  stepWorldMigration,
+  syncProvinceDemographics,
+  transferAnnexedProvincePopulation,
+  transferPopulationBetweenKingdoms,
+} from './demographics';
 import { ensureEconomy } from './economy';
 import { ensureHealth, stepPublicHealth } from './health';
 import {
@@ -86,6 +100,11 @@ export function getRelation(world: WorldState, aId: string, bId: string): Diplom
 }
 
 export function getMaxMilitaryManpower(k: Kingdom): number {
+  if (k.demographics?.cohorts) {
+    const milPool = k.demographics.cohorts.young_adults.count + k.demographics.cohorts.adults.count;
+    const scarcityMult = 1 - (k.demographics.missingGenerationDrag ?? 0) * 0.008;
+    return Math.max(3000, Math.round(milPool * 0.18 * scarcityMult));
+  }
   return Math.max(3000, Math.round(k.population * 0.08));
 }
 
@@ -332,6 +351,14 @@ function concludeWar(world: WorldState, war: War, winnerId: string | null, reaso
       seized.occupierId = null;
       seized.isCapital = false;
       treatySite = seized.settlementName;
+      transferAnnexedProvincePopulation({
+        loser: defender,
+        victor: attacker,
+        province: seized,
+        loserRemainingOwned: getKingdomTerritories(world, defender.id),
+        victorOwned: getKingdomTerritories(world, attacker.id),
+        year: world.year,
+      });
       war.outcomeSummary = `${attacker.name} annexed ${seized.settlementName} and claimed war reparations.`;
       recordAnnexationMemory({
         worldYear: world.year,
@@ -452,7 +479,8 @@ function splitKingdomIndependence(world: WorldState, parent: Kingdom, rng: Seede
   breakaway.occupierId = null;
 
   const transferredPop = Math.max(25000, Math.min(breakaway.population, Math.round(parent.population * 0.25)));
-  parent.population = Math.max(30000, parent.population - transferredPop);
+  const parentOrigPop = parent.population;
+  const breakawayOrigPop = breakaway.population;
   breakaway.population = transferredPop;
 
   const safeProvider: AIProviderId = isCloudProvider(world.aiSettings.defaultProvider)
@@ -593,6 +621,25 @@ function splitKingdomIndependence(world: WorldState, parent: Kingdom, rng: Seede
   ensureMilitaryExtended(rebelKingdom);
   ensureEconomy(rebelKingdom);
   ensureHealth(rebelKingdom);
+  // Transfer exact cohort share from parent to newly seceded rebel kingdom (conserves world population)
+  rebelKingdom.population = 0;
+  const parentOwnedAfter = getKingdomTerritories(world, parent.id);
+  transferPopulationBetweenKingdoms({
+    src: parent,
+    dst: rebelKingdom,
+    amount: Math.min(parentOrigPop - 15_000, transferredPop),
+    srcOwned: parentOwnedAfter,
+    dstOwned: [breakaway],
+    kind: 'secession',
+    year: world.year,
+    reason: `Secession of ${breakaway.settlementName}`,
+  });
+  if (rebelKingdom.population === 0) {
+    rebelKingdom.population = Math.max(20_000, Math.min(breakawayOrigPop, transferredPop));
+    ensureDemographics(rebelKingdom, [breakaway], world.year);
+  }
+  syncProvinceDemographics(parent, parentOwnedAfter, true);
+  syncProvinceDemographics(rebelKingdom, [breakaway], true);
   initializeLivingEconomy(rebelKingdom, [breakaway], world.year);
   syncKingdomCapitals(world);
   syncWorldMemoriesBaseline(world);
@@ -778,38 +825,34 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
       k.military.siege = Math.max(0, Math.round(k.military.siege * (1 - trimRate * 0.5)));
     }
 
-    // Population births / deaths / carrying-capacity logistics + epidemic mortality
-    const capRatio = k.population / Math.max(1, carryingCap);
-    const logisticFactor = Math.max(-0.6, Math.min(1, 1 - Math.pow(capRatio, 1.35)));
-    let growthRate =
-      (0.0055 + k.infrastructure.hospitals * 0.0008 + k.disciplines.medicine * 0.0004) * logisticFactor;
-    if (capRatio > 1.0) {
-      growthRate = Math.min(growthRate, -0.012 * (capRatio - 1));
-    }
-    if (famine) growthRate -= 0.028;
-    if (k.status === 'at_war') growthRate -= 0.005;
-    if (k.taxRate > 22) growthRate -= 0.004;
-    if (diseaseMortalityRate > 0) growthRate -= diseaseMortalityRate;
-    if (blessed) growthRate += 0.006;
-    if (cursed) growthRate -= 0.01;
-    growthRate = Math.max(-0.045, Math.min(0.018, growthRate));
+    // Full Cohort Demographic Engine (births, age-specific deaths, life expectancy, ageing, urban/rural & living conditions)
+    const wasAtWarLastYear = k.status === 'at_war';
+    const demoOut = stepDemographics(
+      world,
+      k,
+      owned,
+      {
+        famine,
+        foodProduced,
+        foodDemand,
+        carryingCapacity: carryingCap,
+        diseaseMortalityRate,
+        blessed,
+        cursed,
+        wasAtWarLastYear,
+      },
+      rng,
+      addChronicle
+    );
 
-    const prevPop = k.population;
-    k.population = Math.max(12_000, Math.round(k.population * (1 + growthRate)));
-    k.lastPopGrowthPct = Math.round(((k.population - prevPop) / Math.max(1, prevPop)) * 1000) / 10;
-
-    // Sync province populations proportionally
-    const popFactor = k.population / Math.max(1, prevPop);
-    for (const t of owned) {
-      t.population = Math.max(4_000, Math.round(t.population * popFactor));
-    }
-
-    // Happiness & Stability driven by affordability, employment, poverty, inflation, banking & security
+    // Happiness & Stability driven by affordability, employment, poverty, inflation, banking, demographics & security
     const taxPenalty = Math.max(0, k.taxRate - 18) * 1.25;
     const econUnempPenalty = Math.max(0, (ecNow?.labor.unemploymentRate ?? 8) - 10) * 0.7;
     const econPovertyPenalty = Math.max(0, (ecNow?.povertyRatePct ?? 20) - 22) * 0.38;
     const econInflPenalty = Math.max(0, (ecNow?.currency.inflationRate ?? 2) - 5) * 0.85;
     const econBankPenalty = bankPanicNow ? 9 : 0;
+    const demoUnrestPenalty =
+      Math.round(demoOut.youthUnrestPressure * 0.5 + demoOut.housingUnrestPressure * 0.5 + demoOut.migrationTensionUnrest * 0.45);
     const happinessTarget = Math.max(
       8,
       Math.min(
@@ -820,6 +863,7 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
           econPovertyPenalty -
           econInflPenalty -
           econBankPenalty -
+          demoUnrestPenalty -
           (famine ? 24 : 0) -
           (k.status === 'at_war' ? 7 : 0) -
           Math.round(unrestPressure * 0.5) +
@@ -835,6 +879,8 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
       (debtCrisisNow ? -2 : 0) +
       (bankPanicNow ? -3 : 0) +
       (hyperinflNow ? -4 : 0) +
+      (demoOut.youthUnrestPressure >= 8 ? -1 : 0) +
+      (demoOut.migrationTensionUnrest >= 8 ? -1 : 0) +
       (k.treasury > 500 ? 1 : -1) -
       (cursed ? 3 : 0);
     k.stability = Math.max(5, Math.min(100, k.stability + stabilityDelta));
@@ -878,28 +924,8 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
     }
   }
 
-  // 1b. Cross-border war/famine refugee migration
-  for (const k of world.kingdoms) {
-    if (k.status === 'collapsed' || k.population < 40_000) continue;
-    if (k.happiness < 42 || k.food === 0) {
-      const neighbors = getNeighborKingdomIds(world, k.id)
-        .map((id) => world.kingdoms.find((km) => km.id === id))
-        .filter((km): km is Kingdom => Boolean(km && km.status === 'active' && km.happiness >= 60 && km.food > km.foodDemand));
-      if (neighbors.length > 0) {
-        const dest = rng.pick(neighbors);
-        const destCap = computeKingdomCarryingCapacity(world, dest);
-        if (dest.population < destCap * 0.95) {
-          const migrants = Math.min(4_500, Math.round(k.population * 0.004));
-          k.population -= migrants;
-          dest.population += migrants;
-          const kProvs = getKingdomTerritories(world, k.id);
-          const dProvs = getKingdomTerritories(world, dest.id);
-          if (kProvs[0]) kProvs[0].population = Math.max(4_000, kProvs[0].population - migrants);
-          if (dProvs[0]) dProvs[0].population += migrants;
-        }
-      }
-    }
-  }
+  // 1b. World Migration & Displacement (internal, voluntary, refugees, displacement & return — strictly population-conserving)
+  stepWorldMigration(world, rng, addChronicle);
 
   // 2. Age notable citizens
   for (const c of world.citizens) {
@@ -955,6 +981,16 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
     war.defenderCasualties += defCas;
     atk.military.infantry = Math.max(200, atk.military.infantry - atkCas);
     def.military.infantry = Math.max(200, def.military.infantry - defCas);
+    applyWarDemographicCasualties({
+      attacker: atk,
+      defender: def,
+      attackerOwned: getKingdomTerritories(world, atk.id),
+      defenderOwned: getKingdomTerritories(world, def.id),
+      atkMilCasualties: atkCas,
+      defMilCasualties: defCas,
+      siegeProvince: war.activeSiege && defTerr && defTerr.ownerId === def.id ? defTerr : undefined,
+      year: world.year,
+    });
 
     if (war.activeSiege && defTerr && defTerr.ownerId === def.id) {
       war.activeSiege.daysElapsed += 30;
@@ -972,6 +1008,14 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
         defTerr.occupierId = null;
         defTerr.isCapital = false;
         war.attackerScore = Math.min(100, war.attackerScore + 25);
+        transferAnnexedProvincePopulation({
+          loser: def,
+          victor: atk,
+          province: defTerr,
+          loserRemainingOwned: getKingdomTerritories(world, def.id),
+          victorOwned: getKingdomTerritories(world, atk.id),
+          year: world.year,
+        });
 
         recordAnnexationMemory({
           worldYear: world.year,
@@ -1076,8 +1120,16 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
         });
       } else if (evKind === 'plague') {
         const mitigated = target.infrastructure.hospitals > 0 || target.disciplines.medicine >= 5;
-        const loss = mitigated ? 0.03 : 0.07;
-        target.population = Math.max(15_000, Math.round(target.population * (1 - loss)));
+        const loss = mitigated ? 0.025 : 0.055;
+        // Apply cohort-weighted epidemic mortality once without double-subtracting active outbreak mortality
+        const actualDeaths = applyDemographicDisasterDeaths({
+          world,
+          k: target,
+          owned,
+          lossFraction: loss,
+          kind: 'plague',
+          label: `Fever Plague of ${world.year}`,
+        });
         target.stability = Math.max(10, target.stability - (mitigated ? 4 : 11));
         recordDisasterOrTraumaMemory({
           worldYear: world.year,
@@ -1100,7 +1152,7 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
             : `A virulent fever swept through ${capSite} and nearby settlements in ${target.name}.`,
           location: capSite,
           kingdomIds: [target.id],
-          consequence: `Population reduced by ${Math.round(loss * 100)}%.`,
+          consequence: `Claimed ${actualDeaths.toLocaleString()} lives (${Math.round(loss * 100)}% mortality shock).`,
         });
       } else if (evKind === 'mineral_discovery') {
         // Real discovery adds mineable reserves to a province deposit rather than inventing treasury cash
@@ -1425,6 +1477,43 @@ export function generateFallbackDecision(world: WorldState, kingdomId: string): 
     }
   }
 
+  // 3b. Recognize pressing demographic issues and propose deterministic policies (with cooldown)
+  const demo = k.demographics;
+  if (demo && k.treasury >= 240 && !activeWar && world.year - demo.policies.lastPolicyYear >= 5) {
+    if (demo.housingPressureIndex >= 58 && k.treasury >= 260) {
+      return {
+        action: 'demographic_policy',
+        demographicFocus: 'housing',
+        reasoning: `Housing shortage index reached ${demo.housingPressureIndex}; building civic housing relieves overcrowding.`,
+        edictTitle: 'Civic Housing Relief Charter',
+      };
+    }
+    if (demo.infantMortalityPer1000 >= 145 && (k.health?.publicHealthCapacity ?? 50) < 52) {
+      return {
+        action: 'demographic_policy',
+        demographicFocus: 'healthcare',
+        reasoning: `High infant mortality (${demo.infantMortalityPer1000}‰) demands investment in clinics and maternal care.`,
+        edictTitle: 'Maternal & Public Health Expansion',
+      };
+    }
+    if (demo.elderlySharePct >= 16 && demo.totalFertilityRate < 1.8 && demo.policies.familySupportLevel < 60) {
+      return {
+        action: 'demographic_policy',
+        demographicFocus: 'family_support',
+        reasoning: `Ageing society (${demo.elderlySharePct}% elderly) and low fertility (${demo.totalFertilityRate}) strain future labour supply.`,
+        edictTitle: 'Family Support & Demographic Renewal',
+      };
+    }
+    if (demo.youthUnemploymentRisk >= 55 && k.treasury >= 210) {
+      return {
+        action: 'demographic_policy',
+        demographicFocus: 'employment',
+        reasoning: `Elevated youth joblessness (${demo.youthUnemploymentRisk}%) risks domestic unrest.`,
+        edictTitle: 'Youth Public Works Charter',
+      };
+    }
+  }
+
   // 4. Construct affordable unlocked infrastructure
   const buildOrder: InfrastructureType[] =
     p === 'economic'
@@ -1721,6 +1810,12 @@ export function validateAndExecuteAIDecision(
           });
           unclaimed.ownerId = k.id;
           k.population += unclaimed.population;
+          const afterOwned = getKingdomTerritories(world, k.id);
+          if (k.demographics) {
+            reconcileCohortsToTotal(k.demographics, k.population);
+            syncProvinceDemographics(k, afterOwned, true);
+            refreshDerivedDemographicMetrics(k, afterOwned);
+          }
           return { ok: true, note: `Colonized ${unclaimed.settlementName} (-400g).` };
         }
         if (owned[0] && k.treasury >= 350) {
@@ -1737,6 +1832,10 @@ export function validateAndExecuteAIDecision(
           return { ok: true, note: `Expanded urban charter in ${owned[0].settlementName} (-350g).` };
         }
         return { ok: false, note: 'Insufficient treasury for settlement expansion.' };
+      }
+      case 'demographic_policy': {
+        const res = applyDemographicPolicy(world, k, decision.demographicFocus ?? 'healthcare', addChronicle);
+        return { ok: res.ok, note: res.note };
       }
       case 'hold_steady':
         return { ok: true, note: 'Maintained steady royal administration.' };
@@ -1957,9 +2056,16 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
     case 'reduce_population': {
       if (!target || target.status === 'collapsed') break;
       const mult = payload.type === 'add_population' ? 1.2 : 0.8;
+      const tOwned = getKingdomTerritories(world, target.id);
       target.population = Math.max(15_000, Math.round(target.population * mult));
-      for (const t of getKingdomTerritories(world, target.id)) {
-        t.population = Math.max(4_000, Math.round(t.population * mult));
+      if (target.demographics) {
+        reconcileCohortsToTotal(target.demographics, target.population);
+        syncProvinceDemographics(target, tOwned, true);
+        refreshDerivedDemographicMetrics(target, tOwned);
+      } else {
+        for (const t of tOwned) {
+          t.population = Math.max(4_000, Math.round(t.population * mult));
+        }
       }
       addChronicle(world, {
         year: world.year,
@@ -1978,10 +2084,15 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       target.food = Math.max(0, Math.round(target.food * 0.65));
       target.treasury = Math.max(0, Math.round(target.treasury * 0.8));
       target.stability = Math.max(8, target.stability - 16);
-      target.population = Math.max(15_000, Math.round(target.population * 0.94));
-      for (const t of getKingdomTerritories(world, target.id)) {
-        t.population = Math.max(4_000, Math.round(t.population * 0.94));
-      }
+      const dOwned = getKingdomTerritories(world, target.id);
+      applyDemographicDisasterDeaths({
+        world,
+        k: target,
+        owned: dOwned,
+        lossFraction: 0.06,
+        kind: kind === 'plague' ? 'plague' : 'disaster',
+        label: `Cataclysmic ${kind.charAt(0).toUpperCase() + kind.slice(1)}`,
+      });
       recordDisasterOrTraumaMemory({
         worldYear: world.year,
         eventKey: `god_dis_${kind}_${target.id}_${world.year}`,
@@ -2189,9 +2300,15 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       terr.ownerId = target.id;
       terr.occupierId = null;
       terr.isCapital = false;
-      target.population += terr.population;
       if (prevOwner) {
-        prevOwner.population = Math.max(15_000, prevOwner.population - terr.population);
+        transferAnnexedProvincePopulation({
+          loser: prevOwner,
+          victor: target,
+          province: terr,
+          loserRemainingOwned: getKingdomTerritories(world, prevOwner.id),
+          victorOwned: getKingdomTerritories(world, target.id),
+          year: world.year,
+        });
         recordAnnexationMemory({
           worldYear: world.year,
           eventKey: `god_tr_${terr.id}_${world.year}`,
@@ -2207,6 +2324,14 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
             conqueror: target,
             reason: 'Territorial annexation',
           });
+        }
+      } else {
+        target.population += terr.population;
+        const tOwned = getKingdomTerritories(world, target.id);
+        if (target.demographics) {
+          reconcileCohortsToTotal(target.demographics, target.population);
+          syncProvinceDemographics(target, tOwned, true);
+          refreshDerivedDemographicMetrics(target, tOwned);
         }
       }
       syncKingdomCapitals(world);
@@ -2332,6 +2457,7 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       ensureMilitaryExtended(newKingdom);
       ensureEconomy(newKingdom);
       ensureHealth(newKingdom);
+      ensureDemographics(newKingdom, [candidate], world.year);
       initializeLivingEconomy(newKingdom, [candidate], world.year);
       syncKingdomCapitals(world);
       syncWorldMemoriesBaseline(world);
@@ -2450,6 +2576,7 @@ export function buildScopedKingdomPromptContext(world: WorldState, kingdomId: st
           }
         : undefined,
       livingEconomy: buildEconomicPromptBrief(k),
+      demographics: buildDemographicPromptBrief(k),
       health: k.health
         ? {
             medicalStage: k.health.medicalStage,

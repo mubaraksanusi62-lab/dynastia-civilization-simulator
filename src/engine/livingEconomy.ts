@@ -1471,7 +1471,10 @@ export function stepLivingEconomy(
   const prevFailures = safeNum(ec.totalBusinessFailures, 0);
   const prevCreditCrunch = ec.banking.creditCrunchActive;
 
-  labor.totalWorkforce = Math.max(6000, Math.round(k.population * 0.56));
+  labor.totalWorkforce = Math.max(
+    6000,
+    Math.round(k.demographics?.laborForceCount ?? k.population * 0.56)
+  );
   const failureUnemploymentDrag = Math.min(0.11, prevFailures * 0.015);
   const creditUnemploymentDrag = prevCreditCrunch ? 0.045 : 0;
   const infraUnemploymentDrag = ec.infrastructureConditionPct < 60 ? ((60 - ec.infrastructureConditionPct) / 100) * 0.12 : 0;
@@ -1847,8 +1850,8 @@ export function stepLivingEconomy(
   trade.foreignDirectInvestmentIn =
     k.stability >= 60 && !k.economy?.inDefault ? safeRound(realGdp * 0.018 * opts.activeTradePartners * 0.35, 0) : 0;
 
-  // --- 9. Housing, Property & Inequality ---
-  const hhDemand = Math.max(2000, Math.round(k.population / 4.5));
+  // --- 9. Housing, Property & Inequality (coupled to demographic household formation) ---
+  const hhDemand = Math.max(2000, Math.round(k.demographics?.estimatedHouseholds ?? k.population / 4.5));
   ec.housing.housingDemand = hhDemand;
   ec.housing.housingStock = Math.max(
     1800,
@@ -2046,8 +2049,11 @@ export function stepLivingEconomy(
   exp.civilServants = safeRound(owned.length * 18 + k.population / 12_000, 0);
   exp.militaryPayroll = milPayroll;
   exp.militaryEquipment = milEquip;
-  exp.education = safeRound(Math.max(20, (ec.budget.educationBudgetPct / 100) * Math.max(200, rev.total * 0.45)), 0);
-  exp.healthcare = safeRound(Math.max(15, ((k.economy?.budget.healthcare ?? 14) / 100) * Math.max(180, rev.total * 0.42)), 0);
+  const eduDemoMult = k.demographics ? clamp(0.85 + k.demographics.educationDemandIndex / 220, 0.85, 1.35) : 1.0;
+  const healthDemoMult = k.demographics ? clamp(0.88 + k.demographics.healthcareDemandIndex / 200, 0.88, 1.4) : 1.0;
+  const pensionDemoMult = k.demographics ? clamp(0.85 + k.demographics.pensionPressureIndex / 140, 0.85, 1.65) : 1.0;
+  exp.education = safeRound(Math.max(20, (ec.budget.educationBudgetPct / 100) * Math.max(200, rev.total * 0.45) * eduDemoMult), 0);
+  exp.healthcare = safeRound(Math.max(15, ((k.economy?.budget.healthcare ?? 14) / 100) * Math.max(180, rev.total * 0.42) * healthDemoMult), 0);
   exp.infrastructureMaint = safeRound(
     owned.length * 14 +
       k.infrastructure.roads * 10 +
@@ -2060,7 +2066,7 @@ export function stepLivingEconomy(
   exp.infrastructureBuild = constructionSpend;
   exp.securityJustice = safeRound(owned.length * 10 + (k.stability < 45 ? 25 : 8), 0);
   exp.diplomacy = safeRound(opts.activeTradePartners * 8 + 8, 0);
-  exp.welfarePensions = safeRound((ec.budget.welfareBudgetPct / 100) * Math.max(120, rev.total * 0.35), 0);
+  exp.welfarePensions = safeRound((ec.budget.welfareBudgetPct / 100) * Math.max(120, rev.total * 0.35) * pensionDemoMult, 0);
   exp.research = safeRound(Math.max(12, ((k.economy?.budget.research ?? 14) / 100) * Math.max(140, rev.total * 0.32)), 0);
   exp.subsidies = safeRound((ec.budget.subsidyBudgetPct / 100) * Math.max(100, rev.total * 0.25), 0);
   exp.disasterRelief = opts.famine || opts.diseaseMortalityRate > 0.008 ? safeRound(realGdp * 0.03, 0) : 0;

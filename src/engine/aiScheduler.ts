@@ -137,6 +137,7 @@ const VALID_ACTIONS = new Set<AIDecision['action']>([
   'offer_peace',
   'suppress_rebellion',
   'expand_settlements',
+  'demographic_policy',
   'hold_steady',
 ]);
 
