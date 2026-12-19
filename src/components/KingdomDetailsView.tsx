@@ -1,5 +1,6 @@
 import React from 'react';
 import { MEDICAL_STAGES } from '../engine/health';
+import { INFRASTRUCTURE_MATERIALS, queueConstructionProject } from '../engine/livingEconomy';
 import { ALL_GOVERNMENT_TYPES, getGovernmentRule } from '../engine/politics';
 import { getAgeInfo, INFRASTRUCTURE_INFO } from '../engine/tech';
 import { getKingdomTerritories, getTotalMilitaryPower } from '../engine/simulation';
@@ -13,6 +14,7 @@ interface KingdomDetailsViewProps {
   onUpdateWorld: (next: WorldState) => void;
   onOpenCitizensForKingdom: (kingdomId: string) => void;
   onOpenMemoryForKingdom?: (kingdomId: string) => void;
+  onOpenEconomyForKingdom?: (kingdomId: string) => void;
 }
 
 const INFRA_KEYS: InfrastructureType[] = [
@@ -37,6 +39,7 @@ export const KingdomDetailsView: React.FC<KingdomDetailsViewProps> = ({
   onUpdateWorld,
   onOpenCitizensForKingdom,
   onOpenMemoryForKingdom,
+  onOpenEconomyForKingdom,
 }) => {
   const activeKingdoms = world.kingdoms.filter((k) => k.status !== 'collapsed');
   const kingdom: Kingdom | undefined =
@@ -56,25 +59,20 @@ export const KingdomDetailsView: React.FC<KingdomDetailsViewProps> = ({
   const hasCoast = ownedTerrs.some((t) => t.isCoastal);
 
   const handleConstruct = (type: InfrastructureType) => {
-    const info = INFRASTRUCTURE_INFO[type];
-    if (kingdom.techLevel < info.minAge || kingdom.treasury < info.goldCost) return;
-    if (type === 'ports' && !hasCoast) return;
-
     const next = structuredClone(world);
     const target = next.kingdoms.find((k) => k.id === kingdom.id);
     if (!target) return;
-    target.treasury -= info.goldCost;
-    target.infrastructure[type] += 1;
-    if (type === 'farms') target.food += 250;
+    const res = queueConstructionProject(next, target, type);
+    if (!res.ok) return;
     next.chronicle.unshift({
       id: `evt_build_${next.year}_${Date.now()}`,
       year: next.year,
-      type: 'god_mode',
-      title: `Royal ${info.label} Commissioned in ${target.name}`,
-      description: `State engineers expanded ${info.label.toLowerCase()} across ${target.capitalName}.`,
+      type: 'economy',
+      title: `${INFRASTRUCTURE_INFO[type].label} Commissioned in ${target.name}`,
+      description: res.note,
       location: target.capitalName,
       kingdomIds: [target.id],
-      consequence: `${info.label} raised to tier ${target.infrastructure[type]}.`,
+      consequence: `Queued for construction consuming timber, stone, iron, labor, and treasury.`,
     });
     onUpdateWorld(next);
   };
@@ -182,11 +180,23 @@ export const KingdomDetailsView: React.FC<KingdomDetailsViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {onOpenEconomyForKingdom && (
+            <button
+              type="button"
+              onClick={() => onOpenEconomyForKingdom(kingdom.id)}
+              className="px-3.5 py-2 rounded bg-primary-container border border-primary/40 hover:bg-primary hover:text-on-primary text-xs font-label font-semibold text-on-primary-container flex items-center gap-1.5 transition-colors"
+            >
+              <span className="material-symbols-outlined text-base" aria-hidden="true">
+                account_balance
+              </span>
+              Living Economy
+            </button>
+          )}
           {onOpenMemoryForKingdom && (
             <button
               type="button"
               onClick={() => onOpenMemoryForKingdom(kingdom.id)}
-              className="px-3.5 py-2 rounded bg-primary-container border border-primary/40 hover:bg-primary hover:text-on-primary text-xs font-label font-semibold text-on-primary-container flex items-center gap-1.5 transition-colors"
+              className="px-3.5 py-2 rounded bg-surface-container-high border border-outline-variant hover:border-primary text-xs font-label font-semibold text-on-surface flex items-center gap-1.5 transition-colors"
             >
               <span className="material-symbols-outlined text-base" aria-hidden="true">
                 menu_book
@@ -374,11 +384,14 @@ export const KingdomDetailsView: React.FC<KingdomDetailsViewProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           {INFRA_KEYS.map((key) => {
             const info = INFRASTRUCTURE_INFO[key];
+            const mat = INFRASTRUCTURE_MATERIALS[key];
+            const deposit = Math.round(mat.goldCost * 0.25);
+            const activeProj = kingdom.economyV2?.constructionQueue.find((p) => p.type === key);
             const tier = kingdom.infrastructure[key];
             const lockedByAge = kingdom.techLevel < info.minAge;
             const lockedByCoast = key === 'ports' && !hasCoast;
-            const canAfford = kingdom.treasury >= info.goldCost;
-            const disabled = lockedByAge || lockedByCoast || !canAfford || kingdom.status === 'collapsed';
+            const canAfford = kingdom.treasury >= deposit;
+            const disabled = lockedByAge || lockedByCoast || !canAfford || Boolean(activeProj) || kingdom.status === 'collapsed';
 
             return (
               <div
@@ -391,6 +404,9 @@ export const KingdomDetailsView: React.FC<KingdomDetailsViewProps> = ({
                     <span className="font-mono text-xs text-primary tabular-nums">Tier {tier}</span>
                   </div>
                   <p className="text-xs text-on-surface-variant mt-1">{info.effectSummary}</p>
+                  <p className="text-[11px] font-mono text-secondary mt-1">
+                    {mat.timber}T · {mat.stone}S · {mat.iron}Fe · {mat.goldCost}g total
+                  </p>
                 </div>
 
                 <button
@@ -403,11 +419,13 @@ export const KingdomDetailsView: React.FC<KingdomDetailsViewProps> = ({
                       : 'bg-primary-container text-on-primary-container border border-primary/50 hover:bg-primary hover:text-on-primary'
                   }`}
                 >
-                  {lockedByAge
+                  {activeProj
+                    ? `Building (${activeProj.progressPct}%)`
+                    : lockedByAge
                     ? `Requires Age ${info.minAge}`
                     : lockedByCoast
                     ? 'Needs Coastline'
-                    : `Upgrade (${info.goldCost} g)`}
+                    : `Queue (${deposit}g deposit)`}
                 </button>
               </div>
             );

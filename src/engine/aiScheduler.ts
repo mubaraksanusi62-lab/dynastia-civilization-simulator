@@ -122,6 +122,12 @@ const VALID_ACTIONS = new Set<AIDecision['action']>([
   'improve_infrastructure',
   'boost_agriculture',
   'change_taxation',
+  'adjust_budget',
+  'issue_bonds',
+  'reform_currency',
+  'anti_corruption_drive',
+  'subsidize_industry',
+  'impose_tariff',
   'recruit_troops',
   'research_tech',
   'establish_trade',
@@ -133,6 +139,8 @@ const VALID_ACTIONS = new Set<AIDecision['action']>([
   'expand_settlements',
   'hold_steady',
 ]);
+
+const VALID_BUDGET_FOCUS = new Set(['education', 'healthcare', 'military', 'research', 'welfare', 'anti_corruption']);
 
 export function validateStructuredDecisionJson(raw: unknown): AIDecision | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -146,6 +154,18 @@ export function validateStructuredDecisionJson(raw: unknown): AIDecision | null 
     buildingType: typeof obj.buildingType === 'string' ? (obj.buildingType as AIDecision['buildingType']) : undefined,
     taxRate: typeof obj.taxRate === 'number' && Number.isFinite(obj.taxRate) ? Math.max(5, Math.min(35, obj.taxRate)) : undefined,
     discipline: typeof obj.discipline === 'string' ? (obj.discipline as AIDecision['discipline']) : undefined,
+    budgetFocus:
+      typeof obj.budgetFocus === 'string' && VALID_BUDGET_FOCUS.has(obj.budgetFocus)
+        ? (obj.budgetFocus as AIDecision['budgetFocus'])
+        : undefined,
+    bondAmount:
+      typeof obj.bondAmount === 'number' && Number.isFinite(obj.bondAmount)
+        ? Math.max(100, Math.min(50_000, Math.round(obj.bondAmount)))
+        : undefined,
+    tariffRate:
+      typeof obj.tariffRate === 'number' && Number.isFinite(obj.tariffRate)
+        ? Math.max(0, Math.min(45, Math.round(obj.tariffRate)))
+        : undefined,
     reasoning:
       typeof obj.reasoning === 'string' && obj.reasoning.trim().length > 0
         ? obj.reasoning.trim().slice(0, 220)

@@ -1,5 +1,6 @@
 import { ensureEconomy } from './economy';
 import { ensureHealth } from './health';
+import { initializeLivingEconomy } from './livingEconomy';
 import { syncWorldMemoriesBaseline } from './memory';
 import { ensureMilitaryExtended } from './military';
 import { ensureInstitutions, ensurePolitics, getGovernmentRule } from './politics';
@@ -746,7 +747,7 @@ export function generateWorld(config: WorldConfig, customAssignments?: Record<nu
   const uniqueSuffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   const world: WorldState = {
     id: `world_${config.seed.replace(/[^a-zA-Z0-9_-]/g, '')}_${uniqueSuffix}`,
-    saveVersion: 2,
+    saveVersion: 3,
     config,
     year: startYear,
     tickCount: 0,
@@ -776,6 +777,7 @@ export function generateWorld(config: WorldConfig, customAssignments?: Record<nu
     ensureMilitaryExtended(k);
     ensureEconomy(k);
     ensureHealth(k);
+    initializeLivingEconomy(k, owned, world.year);
   }
   syncWorldMemoriesBaseline(world);
   return world;

@@ -38,6 +38,9 @@ const CitizensView = lazy(() =>
 const DiplomacyView = lazy(() =>
   import('./components/DiplomacyView').then((m) => ({ default: m.DiplomacyView }))
 );
+const EconomyDashboardView = lazy(() =>
+  import('./components/EconomyDashboardView').then((m) => ({ default: m.EconomyDashboardView }))
+);
 const GodModeView = lazy(() =>
   import('./components/GodModeView').then((m) => ({ default: m.GodModeView }))
 );
@@ -154,15 +157,17 @@ function DynastiaAppInner() {
     };
   }, [screenMode]);
 
-  // Boot Firestore connection check & Auth listener (skip remote test when offline)
+  // Auth listener & gated Firestore connection check (skip remote calls when signed out or offline)
   useEffect(() => {
-    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
-      testFirestoreConnection();
-    }
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       if (nextUser && nextUser.emailVerified && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
         try {
+          const online = await testFirestoreConnection();
+          if (!online) {
+            setSavedCloudWorlds([]);
+            return;
+          }
           const cloud = await listCloudWorlds();
           setSavedCloudWorlds(cloud);
         } catch {
@@ -460,6 +465,20 @@ function DynastiaAppInner() {
               setSelectedKingdomId(kId);
               setActiveTab('memory');
             }}
+            onOpenEconomyForKingdom={(kId) => {
+              setSelectedKingdomId(kId);
+              setActiveTab('economy');
+            }}
+          />
+        )}
+
+        {activeTab === 'economy' && (
+          <EconomyDashboardView
+            key={`econ_${world.id}`}
+            world={world}
+            selectedKingdomId={resolvedKingdomId}
+            onSelectKingdom={setSelectedKingdomId}
+            onUpdateWorld={setWorld}
           />
         )}
 

@@ -914,6 +914,51 @@ export function markCollapsedCounterpartsInWorld(world: WorldState): void {
   }
 }
 
+export function recordEconomicMemory(params: {
+  worldYear: number;
+  eventKey: string;
+  kingdom: Kingdom;
+  title: string;
+  summary: string;
+  location?: string;
+  tone: MemoryTone;
+  importance?: number;
+  traumaDelta?: number;
+  prideDelta?: number;
+  tradition?: string;
+  grievance?: string;
+}): boolean {
+  const mem = ensureKingdomMemory(params.kingdom, params.worldYear);
+  const ok = pushMemoryRecord(params.kingdom, {
+    eventKey: params.eventKey,
+    year: params.worldYear,
+    layer: params.tone === 'pride' ? 'cultural' : 'national',
+    category: 'economy',
+    title: params.title,
+    summary: params.summary,
+    location: params.location ?? params.kingdom.capitalName,
+    importance: params.importance ?? 74,
+    emotionalTone: params.tone,
+  });
+  if (ok) {
+    if (params.traumaDelta) {
+      mem.cultural.trauma = clamp(mem.cultural.trauma + params.traumaDelta, 0, 100);
+    }
+    if (params.prideDelta) {
+      mem.cultural.pride = clamp(mem.cultural.pride + params.prideDelta, 0, 100);
+    }
+    if (params.tradition && !mem.cultural.traditions.includes(params.tradition)) {
+      mem.cultural.traditions.unshift(params.tradition);
+      if (mem.cultural.traditions.length > 6) mem.cultural.traditions.length = 6;
+    }
+    if (params.grievance && !mem.cultural.sacredGrievances.includes(params.grievance)) {
+      mem.cultural.sacredGrievances.unshift(params.grievance);
+      if (mem.cultural.sacredGrievances.length > 6) mem.cultural.sacredGrievances.length = 6;
+    }
+  }
+  return ok;
+}
+
 // ============================================================================
 // YEARLY DECAY & CONSOLIDATION
 // ============================================================================

@@ -1,6 +1,16 @@
+import { applyTreasuryTransfer } from './accounting';
 import { ensureKingdomAIBudget } from './aiScheduler';
-import { ensureEconomy, stepEconomy } from './economy';
+import { ensureEconomy } from './economy';
 import { ensureHealth, stepPublicHealth } from './health';
+import {
+  buildEconomicPromptBrief,
+  ensureLivingEconomy,
+  initializeLivingEconomy,
+  issueGovernmentBonds,
+  queueConstructionProject,
+  reformCurrencyRegime,
+  stepLivingEconomy,
+} from './livingEconomy';
 import {
   applyYearlyMemoryDecay,
   ensureDiplomaticMemoryEntry,
@@ -334,17 +344,43 @@ function concludeWar(world: WorldState, war: War, winnerId: string | null, reaso
       war.outcomeSummary = `${attacker.name} prevailed in ${war.name}.`;
     }
     const rep = Math.min(defender.treasury, 450);
-    reparationsPaid = rep;
-    defender.treasury -= rep;
-    attacker.treasury += rep;
+    reparationsPaid = Math.abs(
+      applyTreasuryTransfer(defender, {
+        year: world.year,
+        delta: -rep,
+        type: 'war_reparation',
+        counterparty: attacker.name,
+        explanation: `War indemnities paid under peace treaty for ${war.name}.`,
+      })
+    );
+    applyTreasuryTransfer(attacker, {
+      year: world.year,
+      delta: reparationsPaid,
+      type: 'war_reparation',
+      counterparty: defender.name,
+      explanation: `War indemnities received from ${defender.name} ending ${war.name}.`,
+    });
     attacker.influence = Math.min(100, attacker.influence + 6);
   } else if (winnerId === defender.id) {
     const rep = Math.min(attacker.treasury, 400);
-    reparationsPaid = rep;
-    attacker.treasury -= rep;
-    defender.treasury += rep;
+    reparationsPaid = Math.abs(
+      applyTreasuryTransfer(attacker, {
+        year: world.year,
+        delta: -rep,
+        type: 'war_reparation',
+        counterparty: defender.name,
+        explanation: `War indemnities paid to ${defender.name} ending ${war.name}.`,
+      })
+    );
+    applyTreasuryTransfer(defender, {
+      year: world.year,
+      delta: reparationsPaid,
+      type: 'war_reparation',
+      counterparty: attacker.name,
+      explanation: `War indemnities secured from ${attacker.name} ending ${war.name}.`,
+    });
     defender.influence = Math.min(100, defender.influence + 5);
-    war.outcomeSummary = `${defender.name} repelled the invasion and secured ${rep} gold in indemnities.`;
+    war.outcomeSummary = `${defender.name} repelled the invasion and secured ${reparationsPaid} gold in indemnities.`;
   } else {
     war.outcomeSummary = `White peace signed (${reason}).`;
   }
@@ -522,7 +558,16 @@ function splitKingdomIndependence(world: WorldState, parent: Kingdom, rng: Seede
     lastTreasuryDelta: 60,
   };
 
-  parent.treasury = Math.max(0, parent.treasury - rebelKingdom.treasury);
+  const transferredCash = Math.abs(
+    applyTreasuryTransfer(parent, {
+      year: world.year,
+      delta: -Math.min(parent.treasury, rebelKingdom.treasury),
+      type: 'migration_opening',
+      counterparty: rebelKingdom.name,
+      explanation: `Provincial treasury seized during ${breakaway.settlementName} secession.`,
+    })
+  );
+  rebelKingdom.treasury = transferredCash;
   parent.stability = Math.min(100, parent.stability + 18);
 
   for (const other of world.kingdoms) {
@@ -548,6 +593,7 @@ function splitKingdomIndependence(world: WorldState, parent: Kingdom, rng: Seede
   ensureMilitaryExtended(rebelKingdom);
   ensureEconomy(rebelKingdom);
   ensureHealth(rebelKingdom);
+  initializeLivingEconomy(rebelKingdom, [breakaway], world.year);
   syncKingdomCapitals(world);
   syncWorldMemoriesBaseline(world);
   recordRebellionOrSecessionMemory({
@@ -642,18 +688,9 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
     k.food = Math.max(0, Math.min(20_000, k.food + foodProduced - foodDemand));
     const famine = k.food === 0 && foodProduced < foodDemand * 0.95;
 
-    // Resources extraction
-    for (const t of owned) {
-      const amt = Math.round((7 + k.infrastructure.mines * 3 + t.development * 1.5) * blessMult);
-      k.resources[t.resource] += amt;
-    }
-    if (k.infrastructure.factories > 0) {
-      k.resources.iron += k.infrastructure.factories * 10;
-    }
-
-    // Level 2 & 3 + Resource Discovery + Economy + Public Health + Military Readiness
+    // Single authoritative extraction runs inside stepResourcesAndDiscoveries (no duplicate extraction!)
     const { exportResourceIncome } = stepResourcesAndDiscoveries(world, k, owned, rng, addChronicle);
-    const { societyTaxBonus, researchLaborBonus, unrestPressure } = stepSociety(k, owned, famine);
+    const { researchLaborBonus, unrestPressure } = stepSociety(k, owned, famine);
     const { institutionalEfficiency, civilWarTaxPenalty } = stepPoliticsAndInstitutions(
       world,
       k,
@@ -670,42 +707,36 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
       (r) => (r.kingdomAId === k.id || r.kingdomBId === k.id) && (r.treaty === 'trade' || r.treaty === 'alliance')
     ).length;
 
-    // Tax & treasury via macroeconomy engine
-    const taxBase =
-      (k.population / 2400) *
-      (k.taxRate / 12) *
-      ageInfo.economyMultiplier *
-      (1 + k.infrastructure.markets * 0.12 + k.infrastructure.ports * 0.1 + k.infrastructure.factories * 0.22 + activeTradeCount * 0.07);
-    const grossIncome = Math.round(taxBase * (1 - k.corruption / 180) * blessMult);
     const armyUpkeep = Math.round(
       (k.military.infantry * 0.022 + k.military.cavalry * 0.048 + k.military.siege * 0.08 + k.military.navy * 1.5) *
         (k.status === 'at_war' ? 1.4 : 1.0)
     );
     k.military.upkeep = armyUpkeep;
 
-    const { netTreasuryDelta } = stepEconomy(
+    // Unified Living Economy Engine (handles budget, debt, arrears, banking, FX, inflation, construction, trade, households, ledger & audit)
+    const { netTreasuryDelta } = stepLivingEconomy(
       world,
       k,
       owned,
+      rng,
       {
-        exportResourceIncome,
-        societyTaxBonus,
+        famine,
+        exportResourceIncome: Math.round(exportResourceIncome * blessMult),
         institutionalEfficiency,
         civilWarTaxPenalty,
         activeTradePartners: activeTradeCount,
         armyUpkeep,
-        grossTaxBase: grossIncome,
+        diseaseMortalityRate,
       },
       addChronicle
     );
     const netDelta = netTreasuryDelta;
     k.lastTreasuryDelta = netDelta;
-    k.treasury = Math.max(0, k.treasury + netDelta);
 
-    // If bankrupt while running deficit, morale & stability drop
-    if (k.treasury === 0 && netDelta < 0) {
-      k.military.morale = Math.max(25, k.military.morale - 6);
-      k.stability = Math.max(10, k.stability - 4);
+    // If treasury empty with unpaid deficit, morale & stability drop
+    if (k.treasury === 0 && (netDelta < 0 || (k.economyV2?.budget.arrearsAccumulated ?? 0) > 0)) {
+      k.military.morale = Math.max(25, k.military.morale - 4);
+      k.stability = Math.max(10, k.stability - 2);
     } else {
       k.military.morale = Math.min(100, k.military.morale + 1);
     }
@@ -1028,8 +1059,30 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
           consequence: `Population reduced by ${Math.round(loss * 100)}%.`,
         });
       } else if (evKind === 'mineral_discovery') {
-        target.resources.gold += 140;
-        target.treasury += 550;
+        // Real discovery adds mineable reserves to a province deposit rather than inventing treasury cash
+        const tOwned = getKingdomTerritories(world, target.id);
+        const luckyProv = tOwned[0];
+        if (luckyProv) {
+          luckyProv.deposits = luckyProv.deposits ?? [];
+          const goldDep = luckyProv.deposits.find((d) => d.resource === 'gold');
+          if (goldDep) {
+            goldDep.discovered = true;
+            goldDep.reserves += 180;
+            goldDep.maxReserves += 180;
+          } else {
+            luckyProv.deposits.push({
+              resource: 'gold',
+              reserves: 180,
+              maxReserves: 180,
+              depletionRate: 4,
+              extractionCost: 12,
+              requiredSubEra: 3,
+              strategicImportance: 80,
+              discovered: true,
+              discoveredYear: world.year,
+            });
+          }
+        }
         recordDiscoveryOrBlessingMemory({
           worldYear: world.year,
           eventKey: `nat_gold_${target.id}_${world.year}`,
@@ -1043,14 +1096,22 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
           year: world.year,
           type: 'discovery',
           title: `Rich Gold Vein Struck Near ${regionalSite}`,
-          description: `Prospector guilds in ${target.name} uncovered high-grade ore seams outside ${regionalSite}.`,
+          description: `Prospector guilds in ${target.name} uncovered high-grade ore deposits outside ${regionalSite} (+180 recoverable reserves).`,
           location: regionalSite,
           kingdomIds: [target.id],
-          consequence: `+550 Treasury Gold & +140 Gold Ore.`,
+          consequence: `New gold reserves opened for extraction (royalties rise as ore is mined).`,
         });
       } else if (evKind === 'flood') {
         target.food = Math.max(0, target.food - 250);
-        target.treasury = Math.max(0, target.treasury - 180);
+        const reliefPaid = Math.abs(
+          applyTreasuryTransfer(target, {
+            year: world.year,
+            delta: -180,
+            type: 'disaster_relief',
+            counterparty: `${regionalSite} Flood Relief`,
+            explanation: `Emergency flood recovery spending in ${regionalSite}.`,
+          })
+        );
         recordDisasterOrTraumaMemory({
           worldYear: world.year,
           eventKey: `nat_flood_${target.id}_${world.year}`,
@@ -1067,7 +1128,7 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
           description: `Spring deluges washed out bridges and lowlands near ${regionalSite} within ${target.name}.`,
           location: regionalSite,
           kingdomIds: [target.id],
-          consequence: `Emergency relief cost 180 Gold.`,
+          consequence: `Emergency relief cost ${reliefPaid} ${target.economyV2?.currency.code ?? 'Gold'}.`,
         });
       } else {
         target.stability = Math.max(10, target.stability - 12);
@@ -1379,22 +1440,66 @@ export function validateAndExecuteAIDecision(
       case 'improve_infrastructure':
       case 'boost_agriculture': {
         const b: InfrastructureType = decision.buildingType ?? (decision.action === 'boost_agriculture' ? 'farms' : 'roads');
-        const info = INFRASTRUCTURE_INFO[b];
-        if (!info || k.techLevel < info.minAge || k.treasury < info.goldCost) {
-          return { ok: false, note: `Cannot construct ${b}: insufficient age or treasury.` };
-        }
-        if (b === 'ports' && !getKingdomTerritories(world, k.id).some((t) => t.isCoastal)) {
-          return { ok: false, note: 'Cannot build port in a landlocked realm.' };
-        }
-        k.treasury -= info.goldCost;
-        k.infrastructure[b] += 1;
-        if (b === 'farms') k.food += 220;
-        return { ok: true, note: `Built ${info.label} (-${info.goldCost}g).` };
+        const res = queueConstructionProject(world, k, b);
+        return { ok: res.ok, note: res.note };
       }
       case 'change_taxation': {
         const rate = Math.max(5, Math.min(30, Math.round(decision.taxRate ?? k.taxRate)));
         k.taxRate = rate;
         return { ok: true, note: `Kingdom tax rate set to ${rate}%.` };
+      }
+      case 'adjust_budget': {
+        const owned = getKingdomTerritories(world, k.id);
+        const ec = ensureLivingEconomy(k, owned, world.year);
+        const focus = decision.budgetFocus ?? 'education';
+        if (focus === 'education') ec.budget.educationBudgetPct = Math.min(30, ec.budget.educationBudgetPct + 3);
+        if (focus === 'welfare') ec.budget.welfareBudgetPct = Math.min(30, ec.budget.welfareBudgetPct + 3);
+        if (focus === 'anti_corruption') ec.budget.antiCorruptionBudgetPct = Math.min(20, ec.budget.antiCorruptionBudgetPct + 3);
+        if (focus === 'healthcare' && k.economy) k.economy.budget.healthcare = Math.min(30, k.economy.budget.healthcare + 4);
+        if (focus === 'military' && k.economy) k.economy.budget.military = Math.min(45, k.economy.budget.military + 4);
+        if (focus === 'research' && k.economy) k.economy.budget.research = Math.min(30, k.economy.budget.research + 4);
+        return { ok: true, note: `Reallocated fiscal budget prioritizing ${focus}.` };
+      }
+      case 'issue_bonds': {
+        const res = issueGovernmentBonds(world, k, decision.bondAmount ?? Math.max(400, Math.round((k.economyV2?.gdp ?? 2000) * 0.12)), 'domestic');
+        return { ok: res.ok, note: res.note };
+      }
+      case 'reform_currency': {
+        const owned = getKingdomTerritories(world, k.id);
+        const ec = ensureLivingEconomy(k, owned, world.year);
+        const nextRegime =
+          ec.stage === 'industrial_economy' || ec.stage === 'advanced_financial' ? 'fiat' : 'gold_backed';
+        const res = reformCurrencyRegime(world, k, nextRegime, addChronicle);
+        return { ok: res.ok, note: res.note };
+      }
+      case 'anti_corruption_drive': {
+        const owned = getKingdomTerritories(world, k.id);
+        const ec = ensureLivingEconomy(k, owned, world.year);
+        const cost = 150;
+        if (k.treasury < cost) return { ok: false, note: 'Insufficient treasury (< 150g) for anti-corruption campaign.' };
+        applyTreasuryTransfer(k, {
+          year: world.year,
+          delta: -cost,
+          type: 'gov_payroll',
+          counterparty: 'Royal Audit Commission',
+          explanation: 'Special anti-corruption tribunal and tax audit drive.',
+        });
+        ec.budget.antiCorruptionBudgetPct = Math.min(20, ec.budget.antiCorruptionBudgetPct + 3);
+        k.corruption = Math.max(4, k.corruption - 6);
+        return { ok: true, note: `Launched anti-corruption audit (-${cost}g; corruption now ${k.corruption}%).` };
+      }
+      case 'subsidize_industry': {
+        const owned = getKingdomTerritories(world, k.id);
+        const ec = ensureLivingEconomy(k, owned, world.year);
+        ec.budget.subsidyBudgetPct = Math.min(20, ec.budget.subsidyBudgetPct + 3);
+        return { ok: true, note: `Raised industrial & agricultural subsidy allocation to ${ec.budget.subsidyBudgetPct}%.` };
+      }
+      case 'impose_tariff': {
+        const owned = getKingdomTerritories(world, k.id);
+        const ec = ensureLivingEconomy(k, owned, world.year);
+        const rate = Math.max(0, Math.min(40, Math.round(decision.tariffRate ?? ec.budget.tariffRatePct + 4)));
+        ec.budget.tariffRatePct = rate;
+        return { ok: true, note: `Set customs tariff rate to ${rate}%.` };
       }
       case 'recruit_troops': {
         const cost = 320;
@@ -1410,7 +1515,13 @@ export function validateAndExecuteAIDecision(
         const addInf = Math.min(1600, Math.max(400, Math.round(headroom * 0.7)));
         const addCav = Math.min(400, Math.max(0, headroom - addInf));
         const addSiege = k.techLevel >= 3 ? Math.min(150, Math.max(0, headroom - addInf - addCav)) : 0;
-        k.treasury -= cost;
+        applyTreasuryTransfer(k, {
+          year: world.year,
+          delta: -cost,
+          type: 'military_payroll',
+          counterparty: 'Recruitment Marshals',
+          explanation: `Conscription levy of ${addInf + addCav + addSiege} troops.`,
+        });
         k.military.infantry += addInf;
         k.military.cavalry += addCav;
         k.military.siege += addSiege;
@@ -1538,7 +1649,13 @@ export function validateAndExecuteAIDecision(
       }
       case 'suppress_rebellion': {
         if (k.treasury < 200) return { ok: false, note: 'Insufficient treasury (< 200g) for pacification.' };
-        k.treasury -= 200;
+        applyTreasuryTransfer(k, {
+          year: world.year,
+          delta: -200,
+          type: 'gov_payroll',
+          counterparty: 'Crown Marshals',
+          explanation: 'Domestic pacification and grain relief edict.',
+        });
         k.stability = Math.min(100, k.stability + 15);
         k.happiness = Math.min(100, k.happiness + 8);
         return { ok: true, note: 'Crown marshals restored order (+15% Stability, -200g).' };
@@ -1550,13 +1667,27 @@ export function validateAndExecuteAIDecision(
           .flatMap((t) => t.neighbors.map((nid) => terrMap.get(nid)))
           .find((nt): nt is Territory => Boolean(nt && nt.ownerId === null));
         if (unclaimed && k.treasury >= 400) {
-          k.treasury -= 400;
+          applyTreasuryTransfer(k, {
+            year: world.year,
+            delta: -400,
+            type: 'infrastructure_build',
+            counterparty: 'Frontier Settlers Charter',
+            explanation: `Colonization grant establishing ${unclaimed.settlementName}.`,
+            countsAsGdp: true,
+          });
           unclaimed.ownerId = k.id;
           k.population += unclaimed.population;
           return { ok: true, note: `Colonized ${unclaimed.settlementName} (-400g).` };
         }
         if (owned[0] && k.treasury >= 350) {
-          k.treasury -= 350;
+          applyTreasuryTransfer(k, {
+            year: world.year,
+            delta: -350,
+            type: 'infrastructure_build',
+            counterparty: `${owned[0].settlementName} Civic Guild`,
+            explanation: `Urban charter expansion in ${owned[0].settlementName}.`,
+            countsAsGdp: true,
+          });
           owned[0].development = Math.min(10, owned[0].development + 1);
           k.urbanization = Math.min(85, k.urbanization + 2);
           return { ok: true, note: `Expanded urban charter in ${owned[0].settlementName} (-350g).` };
@@ -1745,12 +1876,18 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
     case 'add_gold': {
       if (!target || target.status === 'collapsed') break;
       const delta = payload.amount ?? 1500;
-      target.treasury = Math.max(0, target.treasury + delta);
+      const applied = applyTreasuryTransfer(target, {
+        year: world.year,
+        delta,
+        type: 'god_intervention',
+        counterparty: 'Divine Providence',
+        explanation: `God Mode treasury ${delta >= 0 ? 'windfall' : 'contraction'} (${delta}).`,
+      });
       addChronicle(world, {
         year: world.year,
         type: 'god_mode',
         title: `Treasury Adjusted in ${target.name}`,
-        description: `Royal vaults in ${target.capitalName} recorded a ${delta >= 0 ? 'windfall' : 'contraction'} of ${Math.abs(delta).toLocaleString()} Gold.`,
+        description: `Royal vaults in ${target.capitalName} recorded a ${applied >= 0 ? 'windfall' : 'contraction'} of ${Math.abs(applied).toLocaleString()} Gold.`,
         location: target.capitalName,
         kingdomIds: [target.id],
         consequence: `Treasury now ${target.treasury.toLocaleString()} Gold.`,
@@ -2151,6 +2288,7 @@ export function applyGodIntervention(inputWorld: WorldState, payload: GodInterve
       ensureMilitaryExtended(newKingdom);
       ensureEconomy(newKingdom);
       ensureHealth(newKingdom);
+      initializeLivingEconomy(newKingdom, [candidate], world.year);
       syncKingdomCapitals(world);
       syncWorldMemoriesBaseline(world);
       addChronicle(world, {
@@ -2267,6 +2405,7 @@ export function buildScopedKingdomPromptContext(world: WorldState, kingdomId: st
             inDefault: k.economy.inDefault,
           }
         : undefined,
+      livingEconomy: buildEconomicPromptBrief(k),
       health: k.health
         ? {
             medicalStage: k.health.medicalStage,

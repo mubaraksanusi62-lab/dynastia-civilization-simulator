@@ -1,3 +1,5 @@
+import type { LivingEconomyState } from './economyTypes';
+
 export type AIProviderId = 'openrouter' | 'nvidia' | 'grok' | 'glm5' | 'local';
 
 export type PersonalityType =
@@ -245,7 +247,8 @@ export type MemoryCategory =
   | 'rebellion'
   | 'succession'
   | 'collapse'
-  | 'discovery';
+  | 'discovery'
+  | 'economy';
 
 export type MemoryTone =
   | 'pride'
@@ -615,6 +618,7 @@ export interface Kingdom {
   techTree?: TechState;
   militaryExtended?: MilitaryExtendedState;
   economy?: EconomyState;
+  economyV2?: LivingEconomyState;
   health?: HealthState;
   blessedUntilYear: number;
   cursedUntilYear: number;
@@ -720,7 +724,8 @@ export type ChronicleEventType =
   | 'disaster'
   | 'rebellion'
   | 'god_mode'
-  | 'succession';
+  | 'succession'
+  | 'economy';
 
 export interface ChronicleEvent {
   id: string;
@@ -747,6 +752,12 @@ export type AIActionType =
   | 'offer_peace'
   | 'suppress_rebellion'
   | 'expand_settlements'
+  | 'adjust_budget'
+  | 'issue_bonds'
+  | 'reform_currency'
+  | 'anti_corruption_drive'
+  | 'subsidize_industry'
+  | 'impose_tariff'
   | 'hold_steady';
 
 export interface AIDecision {
@@ -755,6 +766,9 @@ export interface AIDecision {
   buildingType?: InfrastructureType;
   taxRate?: number;
   discipline?: TechDiscipline;
+  budgetFocus?: 'military' | 'infrastructure' | 'education' | 'healthcare' | 'welfare' | 'research' | 'austerity' | 'anti_corruption';
+  bondAmount?: number;
+  tariffRate?: number;
   reasoning: string;
   edictTitle: string;
 }

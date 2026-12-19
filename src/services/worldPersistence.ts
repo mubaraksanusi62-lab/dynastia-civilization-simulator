@@ -14,6 +14,7 @@ import {
 import { DEFAULT_MODEL_BY_PROVIDER, ensureKingdomAIBudget } from '../engine/aiScheduler';
 import { ensureEconomy } from '../engine/economy';
 import { ensureHealth } from '../engine/health';
+import { ensureLivingEconomy } from '../engine/livingEconomy';
 import { markCollapsedCounterpartsInWorld, syncWorldMemoriesBaseline } from '../engine/memory';
 import { ensureMilitaryExtended } from '../engine/military';
 import { ensureInstitutions, ensurePolitics } from '../engine/politics';
@@ -161,6 +162,7 @@ export function migrateWorldState(raw: WorldState): WorldState {
     ensureMilitaryExtended(k);
     ensureEconomy(k);
     ensureHealth(k);
+    ensureLivingEconomy(k, owned, world.year, { isMigration: true });
   }
 
   const depRng = new SeededRNG(`${world.config?.seed ?? 'AE'}_mig_dep`);
@@ -171,6 +173,7 @@ export function migrateWorldState(raw: WorldState): WorldState {
   }
   initializeWorldMarketPrices(world);
 
+  world.saveVersion = 3;
   syncKingdomCapitals(world);
   syncWorldMemoriesBaseline(world);
   markCollapsedCounterpartsInWorld(world);
