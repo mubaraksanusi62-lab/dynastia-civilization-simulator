@@ -86,7 +86,12 @@ export type TransactionType =
   | 'insurance_claim'
   | 'foreign_investment'
   | 'god_intervention'
-  | 'migration_opening';
+  | 'migration_opening'
+  | 'bank_bailout'
+  | 'deposit_loss'
+  | 'business_default'
+  | 'household_default'
+  | 'military_desertion';
 
 export interface LedgerTransaction {
   id: string;
@@ -160,6 +165,11 @@ export interface CurrencySystemState {
   crisisActive: boolean;
   redenominationCount: number;
   lastReformYear: number;
+  cpi?: number; // base 100 consumer price index
+  ppi?: number; // base 100 producer price index
+  importCostMultiplier?: number; // >1 when currency depreciates
+  foreignReserves?: number; // liquid external reserve pool
+  hyperinflationActive?: boolean;
 }
 
 export type HouseholdClassId = 'poor' | 'working' | 'middle' | 'wealthy' | 'elite';
@@ -181,6 +191,16 @@ export interface HouseholdClassState {
   povertySharePct: number;
   wageArrears: number;
   propertyOwnershipPct: number;
+  foodExpense?: number;
+  housingExpense?: number;
+  energyExpense?: number;
+  healthcareExpense?: number;
+  educationExpense?: number;
+  debtPayment?: number;
+  disposableIncome?: number;
+  purchasingPowerIndex?: number;
+  depositLossThisYear?: number;
+  debtDefaultedThisYear?: number;
 }
 
 export type OccupationId =
@@ -243,6 +263,17 @@ export type BusinessSectorId =
   | 'energy'
   | 'services';
 
+export type BusinessHealthStatus =
+  | 'profitable'
+  | 'stable'
+  | 'struggling'
+  | 'loss_making'
+  | 'insolvent'
+  | 'bankrupt'
+  | 'acquired'
+  | 'merged'
+  | 'nationalized';
+
 export interface BusinessSectorState {
   id: BusinessSectorId;
   label: string;
@@ -263,6 +294,15 @@ export interface BusinessSectorState {
   inventoryValue: number;
   bankruptciesThisYear: number;
   newFirmsThisYear: number;
+  status?: BusinessHealthStatus;
+  rentCost?: number;
+  transportCost?: number;
+  interestCost?: number;
+  storageCost?: number;
+  consecutiveLossYears?: number;
+  loanDefaultedThisYear?: number;
+  acquiredThisYear?: number;
+  mergedThisYear?: number;
 }
 
 export type CommodityCategoryId =
@@ -400,6 +440,13 @@ export interface BankingSystemState {
   avgMaturityYears: number;
   lastLoanIssueYear: number;
   activeLoans: LoanRecord[];
+  bankCapital?: number;
+  nonPerformingLoans?: number;
+  interestIncome?: number;
+  interestExpense?: number;
+  creditGrowthPct?: number;
+  bailoutCostThisYear?: number;
+  emergencyLiquidityThisYear?: number;
 }
 
 export type EnergySourceId =
@@ -497,6 +544,15 @@ export interface EconomicHistoryPoint {
   exchangeRate: number;
   gini: number;
   povertyPct: number;
+  realGdp?: number;
+  avgWage?: number;
+  purchasingPower?: number;
+  businessFailures?: number;
+  bankCapital?: number;
+  nplPct?: number;
+  foodPrice?: number;
+  militaryMorale?: number;
+  stability?: number;
 }
 
 export interface EconomicShockRecord {
@@ -563,4 +619,10 @@ export interface LivingEconomyState {
   history: EconomicHistoryPoint[];
   lastProcessedYear: number;
   recordedEconomicEvents: string[];
+  destituteRatePct?: number;
+  upperMiddleSharePct?: number;
+  migrationPressurePct?: number;
+  totalBusinessFailures?: number;
+  totalBusinessCreations?: number;
+  diagnosticSummary?: string;
 }

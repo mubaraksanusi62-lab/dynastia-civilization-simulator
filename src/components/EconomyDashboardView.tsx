@@ -303,6 +303,14 @@ export const EconomyDashboardView: React.FC<EconomyDashboardViewProps> = ({
         </div>
       </div>
 
+      {/* Live Economic Diagnostic Summary */}
+      {ec.diagnosticSummary && (
+        <div className="px-3.5 py-2 rounded border border-outline-variant bg-surface-container-low text-xs text-on-surface-variant flex items-center gap-2">
+          <span className="material-symbols-outlined text-sm text-primary shrink-0" aria-hidden="true">analytics</span>
+          <span className="font-body"><span className="font-semibold text-on-surface">Current Driver:</span> {ec.diagnosticSummary}</span>
+        </div>
+      )}
+
       {/* Action Feedback Banner */}
       {notice && (
         <div
@@ -602,7 +610,9 @@ export const EconomyDashboardView: React.FC<EconomyDashboardViewProps> = ({
             <div className="bg-surface-container border border-outline-variant rounded-lg p-3">
               <div className="text-[11px] uppercase text-on-surface-variant font-label">Confidence / FX</div>
               <div className="font-mono text-base text-on-surface tabular-nums">{ec.currency.confidenceIndex}% · {ec.currency.exchangeRate.toFixed(2)}x</div>
-              <div className="text-[11px] font-mono text-on-surface-variant">PPI: {ec.currency.purchasingPowerIndex}</div>
+              <div className="text-[11px] font-mono text-on-surface-variant">
+                CPI {(ec.currency.cpi ?? 100).toFixed(0)} · PPI {(ec.currency.ppi ?? 100).toFixed(0)} · FX {(ec.currency.foreignReserves ?? ec.trade.foreignAssets).toLocaleString()}
+              </div>
             </div>
           </div>
 
@@ -680,7 +690,21 @@ export const EconomyDashboardView: React.FC<EconomyDashboardViewProps> = ({
                 </div>
                 <div className="bg-surface-container-low rounded p-2.5">
                   <div className="text-[10px] text-on-surface-variant font-body">Credit Crunch</div>
-                  <div>{ec.banking.creditCrunchActive ? 'ACTIVE' : 'Clear'}</div>
+                  <div className={ec.banking.creditCrunchActive ? 'text-error font-semibold' : ''}>{ec.banking.creditCrunchActive ? 'ACTIVE' : 'Clear'}</div>
+                </div>
+                <div className="bg-surface-container-low rounded p-2.5">
+                  <div className="text-[10px] text-on-surface-variant font-body">Bank Capital</div>
+                  <div>{(ec.banking.bankCapital ?? 0).toLocaleString()}</div>
+                </div>
+                <div className="bg-surface-container-low rounded p-2.5">
+                  <div className="text-[10px] text-on-surface-variant font-body">NPL Balance</div>
+                  <div className={(ec.banking.nonPerformingLoans ?? 0) > ec.banking.loansOutstanding * 0.12 ? 'text-error' : ''}>
+                    {(ec.banking.nonPerformingLoans ?? 0).toLocaleString()}
+                  </div>
+                </div>
+                <div className="bg-surface-container-low rounded p-2.5">
+                  <div className="text-[10px] text-on-surface-variant font-body">Credit Growth</div>
+                  <div>{(ec.banking.creditGrowthPct ?? 0).toFixed(1)}%</div>
                 </div>
               </div>
               <div className="border-t border-outline-variant pt-2 overflow-x-auto">
@@ -720,14 +744,19 @@ export const EconomyDashboardView: React.FC<EconomyDashboardViewProps> = ({
       {subTab === 'people' && (
         <div className="flex flex-col gap-4">
           <section className="bg-surface-container border border-outline-variant rounded-lg p-4 overflow-x-auto">
-            <h2 className="font-headline text-base font-semibold text-primary mb-2">Household Classes (Exact Accounting Identity)</h2>
-            <table className="w-full text-left text-xs font-mono tabular-nums min-w-[640px]">
+            <div className="flex flex-wrap justify-between items-center gap-2 mb-2">
+              <h2 className="font-headline text-base font-semibold text-primary">Household Classes (Exact Accounting Identity)</h2>
+              <span className="text-xs font-mono text-on-surface-variant">
+                Poverty: {ec.povertyRatePct}% · Destitute: {(ec.destituteRatePct ?? 0).toFixed(1)}% · Migration Risk: {(ec.migrationPressurePct ?? 0).toFixed(0)}%
+              </span>
+            </div>
+            <table className="w-full text-left text-xs font-mono tabular-nums min-w-[740px]">
               <thead className="text-on-surface-variant border-b border-outline-variant">
                 <tr>
                   <th className="py-1.5 pr-2 font-body">Class</th>
                   <th className="py-1.5 pr-2 text-right">Households</th>
                   <th className="py-1.5 pr-2 text-right">Income</th>
-                  <th className="py-1.5 pr-2 text-right">Consumption</th>
+                  <th className="py-1.5 pr-2 text-right">Food/Hous/En</th>
                   <th className="py-1.5 pr-2 text-right">Taxes</th>
                   <th className="py-1.5 pr-2 text-right">Savings</th>
                   <th className="py-1.5 pr-2 text-right">Balance</th>
@@ -742,7 +771,11 @@ export const EconomyDashboardView: React.FC<EconomyDashboardViewProps> = ({
                       <td className="py-1.5 pr-2 font-body text-on-surface">{h.label} ({h.sharePct}%)</td>
                       <td className="py-1.5 pr-2 text-right">{h.householdCount.toLocaleString()}</td>
                       <td className="py-1.5 pr-2 text-right">{h.annualIncome.toLocaleString()}</td>
-                      <td className="py-1.5 pr-2 text-right">{h.annualConsumption.toLocaleString()}</td>
+                      <td className="py-1.5 pr-2 text-right text-on-surface-variant">
+                        {h.foodExpense !== undefined
+                          ? `${h.foodExpense}/${h.housingExpense ?? 0}/${h.energyExpense ?? 0}`
+                          : h.annualConsumption.toLocaleString()}
+                      </td>
                       <td className="py-1.5 pr-2 text-right">{h.annualTaxes.toLocaleString()}</td>
                       <td className="py-1.5 pr-2 text-right">{h.annualSavings.toLocaleString()}</td>
                       <td className="py-1.5 pr-2 text-right text-on-success-container">{h.remainingBalance}</td>
@@ -762,10 +795,11 @@ export const EconomyDashboardView: React.FC<EconomyDashboardViewProps> = ({
                 {ec.labor.strikeActive ? ' · STRIKE ACTIVE' : ''}
               </span>
             </div>
-            <table className="w-full text-left text-xs font-mono tabular-nums min-w-[680px]">
+            <table className="w-full text-left text-xs font-mono tabular-nums min-w-[740px]">
               <thead className="text-on-surface-variant border-b border-outline-variant">
                 <tr>
                   <th className="py-1.5 pr-2 font-body">Sector</th>
+                  <th className="py-1.5 pr-2 font-body">Health</th>
                   <th className="py-1.5 pr-2 text-right">Firms (SOE)</th>
                   <th className="py-1.5 pr-2 text-right">Util%</th>
                   <th className="py-1.5 pr-2 text-right">Revenue</th>
@@ -778,9 +812,14 @@ export const EconomyDashboardView: React.FC<EconomyDashboardViewProps> = ({
               <tbody>
                 {(Object.keys(ec.businesses) as BusinessSectorId[]).map((id) => {
                   const b = ec.businesses[id];
+                  const st = b.status ?? (b.profit >= 0 ? 'stable' : 'loss_making');
+                  const bad = st === 'loss_making' || st === 'insolvent' || st === 'bankrupt';
                   return (
                     <tr key={id} className="border-b border-outline-variant/40">
                       <td className="py-1.5 pr-2 font-body text-on-surface">{b.label}</td>
+                      <td className={`py-1.5 pr-2 font-body capitalize text-[11px] ${bad ? 'text-error' : st === 'profitable' ? 'text-on-success-container' : 'text-on-surface-variant'}`}>
+                        {st.replace('_', ' ')}
+                      </td>
                       <td className="py-1.5 pr-2 text-right">{b.firmCount} ({b.stateOwnedCount})</td>
                       <td className="py-1.5 pr-2 text-right">{b.capacityUtilizationPct}%</td>
                       <td className="py-1.5 pr-2 text-right">{b.revenue.toLocaleString()}</td>

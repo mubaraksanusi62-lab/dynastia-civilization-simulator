@@ -8,6 +8,7 @@ import {
 } from './accounting';
 import {
   BankingSystemState,
+  BusinessHealthStatus,
   BusinessSectorId,
   BusinessSectorState,
   CommodityCategoryId,
@@ -343,35 +344,249 @@ function createInitialCommodities(k: Kingdom, gdp: number): Record<CommodityCate
   return out;
 }
 
-function createInitialEnergy(k: Kingdom, owned: Territory[]): EnergySystemState {
+/**
+ * Shared energy calculation used by both initialization and annual stepping
+ * so baseline GDP and Year-1 GDP use identical accounting definitions.
+ */
+function computeEnergySnapshot(
+  k: Kingdom,
+  owned: Territory[],
+  stock: Partial<Record<ResourceIdExtended, number>>,
+  consumeFuel: boolean,
+  prevPollution = 6
+): EnergySystemState {
   const subEra = k.techTree?.subEraIndex ?? k.techLevel * 3;
-  const hasCoal = owned.some((t) => t.deposits?.some((d) => d.resource === 'coal' && d.discovered));
-  const hasOil = owned.some((t) => t.deposits?.some((d) => d.resource === 'petroleum' && d.discovered));
+  const coalAvail = stock.coal ?? k.resources.coal;
+  const oilAvail = stock.petroleum ?? 0;
+  const gasAvail = stock.natural_gas ?? 0;
+  const timberAvail = stock.timber ?? k.resources.timber;
   const hasRiver = owned.some((t) => t.hasRiver);
-  let primary: EnergySourceId = 'firewood';
-  if (subEra >= 26 && (k.militaryExtended?.nuclearProgram === 'energy' || k.militaryExtended?.nuclearProgram === 'deterrent')) {
-    primary = 'nuclear';
-  } else if (subEra >= 23 && hasOil) {
-    primary = 'oil';
-  } else if (subEra >= 18 && hasCoal) {
-    primary = 'coal';
-  } else if (hasRiver && subEra >= 12) {
-    primary = 'hydropower';
+
+  let primarySource: EnergySourceId = 'firewood';
+  if (subEra >= 26 && (k.militaryExtended?.nuclearProgram === 'energy' || k.militaryExtended?.nuclearProgram === 'deterrent') && (stock.uranium ?? 0) > 2) {
+    primarySource = 'nuclear';
+  } else if (subEra >= 23 && oilAvail > 10) {
+    primarySource = 'oil';
+  } else if (subEra >= 24 && gasAvail > 10) {
+    primarySource = 'natural_gas';
+  } else if (subEra >= 18 && coalAvail > 10) {
+    primarySource = 'coal';
+  } else if (subEra >= 12 && hasRiver) {
+    primarySource = 'hydropower';
   } else if (subEra >= 8) {
-    primary = 'charcoal';
+    primarySource = 'charcoal';
   }
-  const capacity = Math.max(80, Math.round(k.population / 3200 + k.infrastructure.factories * 45 + k.infrastructure.mines * 18));
+
+  const demandUnits = Math.max(
+    40,
+    safeRound(k.population / 3400 + k.infrastructure.factories * 48 + k.infrastructure.workshops * 14 + k.infrastructure.hospitals * 12, 0)
+  );
+  let fuelBonus = 1.0;
+  if (primarySource === 'coal') {
+    if (consumeFuel) {
+      const used = Math.min(coalAvail, Math.max(1, Math.round(demandUnits * 0.14)));
+      stock.coal = Math.max(0, coalAvail - used);
+      k.resources.coal = stock.coal;
+    }
+    fuelBonus = coalAvail > 12 ? 1.12 : 0.72;
+  } else if (primarySource === 'oil') {
+    if (consumeFuel) {
+      const used = Math.min(oilAvail, Math.max(1, Math.round(demandUnits * 0.1)));
+      stock.petroleum = Math.max(0, oilAvail - used);
+    }
+    fuelBonus = oilAvail > 10 ? 1.24 : 0.75;
+  } else if (primarySource === 'firewood' || primarySource === 'charcoal') {
+    if (consumeFuel) {
+      const used = Math.min(timberAvail, Math.max(1, Math.round(demandUnits * 0.08)));
+      stock.timber = Math.max(0, timberAvail - used);
+      k.resources.timber = stock.timber;
+    }
+    fuelBonus = timberAvail > 15 ? 0.98 : 0.76;
+  } else if (primarySource === 'nuclear') {
+    fuelBonus = 1.35;
+  }
+  const capacityUnits = Math.max(60, safeRound(demandUnits * 1.08 * fuelBonus, 0));
+  const productionUnits = Math.min(capacityUnits, safeRound(demandUnits * fuelBonus, 0));
+  const shortagePct =
+    productionUnits >= demandUnits
+      ? 0
+      : clamp(safeRound(((demandUnits - productionUnits) / Math.max(1, demandUnits)) * 100, 1), 0, 80);
+  const pricePerUnit = clamp(
+    safeRound((primarySource === 'oil' ? 18 : primarySource === 'coal' ? 12 : 8) * (1 + shortagePct / 80), 1),
+    3,
+    60
+  );
+  const pollutionIndex = clamp(
+    safeRound(
+      prevPollution * 0.85 +
+        (primarySource === 'coal' ? 35 : primarySource === 'oil' ? 28 : 4) * 0.15 +
+        k.infrastructure.factories * 1.2,
+      0
+    ),
+    2,
+    98
+  );
+  const gridCoveragePct =
+    subEra >= 22
+      ? clamp(safeRound(35 + k.infrastructure.factories * 11 + k.urbanization * 0.4, 0), 10, 99)
+      : subEra >= 18
+      ? clamp(safeRound(10 + k.infrastructure.factories * 8, 0), 0, 45)
+      : 0;
   return {
-    primarySource: primary,
-    capacityUnits: capacity,
-    productionUnits: Math.round(capacity * 0.88),
-    demandUnits: Math.round(capacity * 0.82),
-    shortagePct: 0,
-    pricePerUnit: primary === 'coal' ? 12 : primary === 'oil' ? 18 : primary === 'nuclear' ? 10 : 7,
-    pollutionIndex: primary === 'coal' ? 28 : primary === 'oil' ? 24 : 6,
-    gridCoveragePct: subEra >= 22 ? Math.min(95, 30 + k.infrastructure.factories * 12) : subEra >= 18 ? 15 : 0,
-    sourceMixPct: { [primary]: 75, firewood: 25 },
+    primarySource,
+    capacityUnits,
+    productionUnits,
+    demandUnits,
+    shortagePct,
+    pricePerUnit,
+    pollutionIndex,
+    gridCoveragePct,
+    sourceMixPct: {
+      [primarySource]: primarySource === 'nuclear' ? 55 : 70,
+      ...(hasRiver ? { hydropower: 15 } : {}),
+      ...(subEra >= 29 ? { solar: 10, wind: 10 } : { firewood: 15 }),
+    },
   };
+}
+
+/**
+ * Shared real sector value-added computation used identically in both
+ * initializeLivingEconomy and stepLivingEconomy to eliminate Year-1 GDP jumps.
+ */
+function computeSectorValueAdded(params: {
+  k: Kingdom;
+  owned: Territory[];
+  stock: Partial<Record<ResourceIdExtended, number>>;
+  energy: EnergySystemState;
+  soilHealthPct: number;
+  infraConditionPct: number;
+  institutionalEfficiency: number;
+  strikeActive: boolean;
+  famine: boolean;
+  civilWarTaxPenalty: number;
+  sanctionMult: number;
+  activeTradePartners: number;
+  constructionSpend: number;
+  activeConstructionCount: number;
+  creditCrunchFactor: number;
+}) {
+  const {
+    k,
+    owned,
+    stock,
+    energy,
+    soilHealthPct,
+    infraConditionPct,
+    institutionalEfficiency,
+    strikeActive,
+    famine,
+    civilWarTaxPenalty,
+    sanctionMult,
+    activeTradePartners,
+    constructionSpend,
+    activeConstructionCount,
+    creditCrunchFactor,
+  } = params;
+
+  const strikePenalty = strikeActive ? 0.85 : 1.0;
+  const energyPenalty = 1 - energy.shortagePct / 190;
+  const infraMult = 0.65 + (clamp(infraConditionPct, 20, 100) / 100) * 0.4;
+  const eduFactor = 0.85 + (k.society?.educationIndex ?? 30) / 140;
+  const techFactor = 0.8 + k.techLevel * 0.14;
+  const corrDrag = Math.max(0.52, 1 - k.corruption / 140);
+  const instDrag = 0.78 + (institutionalEfficiency / 100) * 0.3;
+  const envMult = 0.78 + (soilHealthPct / 100) * 0.25;
+  const prodMult = strikePenalty * energyPenalty * infraMult * eduFactor * corrDrag * instDrag * civilWarTaxPenalty * creditCrunchFactor;
+
+  const agriProd = Math.max(
+    180,
+    safeRound(
+      (k.population / 760) *
+        (1 + k.infrastructure.farms * 0.22) *
+        envMult *
+        (famine ? 0.56 : 1.0) *
+        (0.85 + k.techLevel * 0.08) *
+        strikePenalty *
+        (0.75 + infraMult * 0.25),
+      0
+    )
+  );
+  const miningProd = Math.max(
+    60,
+    safeRound(
+      (owned.filter((t) => (t.deposits?.some((d) => d.discovered) ?? false)).length * 48 + k.infrastructure.mines * 75) *
+        prodMult *
+        (0.8 + k.techLevel * 0.1),
+      0
+    )
+  );
+  const inputIronAvail = stock.iron ?? k.resources.iron;
+  const inputCoalAvail = stock.coal ?? k.resources.coal;
+  const mfgInputFactor = inputIronAvail > 5 ? (inputCoalAvail > 5 || k.techLevel < 6 ? 1.0 : 0.78) : 0.62;
+  const mfgProd = Math.max(
+    80,
+    safeRound(
+      (k.infrastructure.workshops * 130 + k.infrastructure.factories * 340 + k.population / 1200) *
+        mfgInputFactor *
+        prodMult *
+        techFactor,
+      0
+    )
+  );
+  const constructionProd = Math.max(40, safeRound(constructionSpend * 0.8 + k.population / 2200 + activeConstructionCount * 45, 0));
+  const energyValueAdded = Math.max(40, safeRound(energy.productionUnits * energy.pricePerUnit * 0.25, 0));
+  const servicesProd = Math.max(
+    120,
+    safeRound(
+      (k.infrastructure.markets * 110 + k.infrastructure.ports * 95 + k.infrastructure.universities * 85 + k.infrastructure.hospitals * 70 + k.population / 1100) *
+        (0.8 + activeTradePartners * 0.06) *
+        sanctionMult *
+        prodMult,
+      0
+    )
+  );
+
+  const realGdp = Math.max(
+    450,
+    safeRound(agriProd + miningProd + mfgProd + constructionProd + energyValueAdded + servicesProd, 0)
+  );
+
+  return {
+    agriProd,
+    miningProd,
+    mfgProd,
+    constructionProd,
+    energyValueAdded,
+    servicesProd,
+    realGdp,
+    strikePenalty,
+    energyPenalty,
+    infraMult,
+    prodMult,
+  };
+}
+
+function computeBaselineEmploymentPct(k: Kingdom, crisisActive: boolean, famine: boolean, recessionActive: boolean): number {
+  return clamp(
+    0.88 +
+      (k.infrastructure.factories * 0.015 + k.infrastructure.markets * 0.01 + k.infrastructure.workshops * 0.008) -
+      (crisisActive ? 0.09 : 0) -
+      (famine ? 0.06 : 0) -
+      (recessionActive ? 0.07 : 0),
+    0.62,
+    0.975
+  );
+}
+
+function createInitialEnergy(k: Kingdom, owned: Territory[]): EnergySystemState {
+  const baseStock: Partial<Record<ResourceIdExtended, number>> = {
+    coal: k.stockpiles?.coal ?? k.resources.coal,
+    petroleum: k.stockpiles?.petroleum ?? 0,
+    natural_gas: k.stockpiles?.natural_gas ?? 0,
+    timber: k.stockpiles?.timber ?? k.resources.timber,
+    uranium: k.stockpiles?.uranium ?? 0,
+  };
+  return computeEnergySnapshot(k, owned, baseStock, false, 6);
 }
 
 /**
@@ -417,9 +632,39 @@ export function initializeLivingEconomy(
     k.resources.coal * 10;
   const physicalWealth = safeRound(landValue + infraValue + inventoryValue, 0);
 
-  // Initial believable GDP tied directly to workforce & infrastructure
-  const baseProdFactor = 0.65 + k.techLevel * 0.14 + k.infrastructure.factories * 0.18 + k.infrastructure.workshops * 0.08;
-  const gdp = Math.max(600, safeRound((k.population / 260) * baseProdFactor, 0));
+  // Initial GDP calculated with the exact same real sector value-added model as stepLivingEconomy
+  const initStock: Partial<Record<ResourceIdExtended, number>> = {
+    coal: k.stockpiles?.coal ?? k.resources.coal,
+    iron: k.stockpiles?.iron ?? k.resources.iron,
+    petroleum: k.stockpiles?.petroleum ?? 0,
+    natural_gas: k.stockpiles?.natural_gas ?? 0,
+    timber: k.stockpiles?.timber ?? k.resources.timber,
+    uranium: k.stockpiles?.uranium ?? 0,
+  };
+  const initEnergy = computeEnergySnapshot(k, owned, initStock, false, 6);
+  const initSoilHealth = clamp(92 - owned.length * 1.5, 50, 100);
+  const initInfraCondition = 86;
+  const initInstEff = k.institutions?.institutions?.length
+    ? Math.round(k.institutions.institutions.reduce((s, r) => s + r.efficiency, 0) / k.institutions.institutions.length)
+    : 58;
+  const initVA = computeSectorValueAdded({
+    k,
+    owned,
+    stock: initStock,
+    energy: initEnergy,
+    soilHealthPct: initSoilHealth,
+    infraConditionPct: initInfraCondition,
+    institutionalEfficiency: initInstEff,
+    strikeActive: Boolean(k.society?.activeStrike),
+    famine: false,
+    civilWarTaxPenalty: 1.0,
+    sanctionMult: 1.0,
+    activeTradePartners: 0,
+    constructionSpend: 0,
+    activeConstructionCount: 0,
+    creditCrunchFactor: 1.0,
+  });
+  const gdp = initVA.realGdp;
 
   // If creating a fresh non-migrated world, derive modest grounded base money from actual reserves & economy stage
   const existingTreasury = Math.max(0, safeRound(k.treasury, 0));
@@ -482,15 +727,22 @@ export function initializeLivingEconomy(
     crisisActive: false,
     redenominationCount: 0,
     lastReformYear: worldYear,
+    cpi: 100,
+    ppi: 100,
+    importCostMultiplier: 1.0,
+    foreignReserves: safeRound(existingTreasury * 0.25, 0),
+    hyperinflationActive: false,
   };
 
   const wf = Math.max(6000, Math.round(k.population * 0.56));
-  const initialUnempPct = safeNum(k.economy?.unemploymentRate, 5.5);
-  const unemployedCount = Math.round(wf * (initialUnempPct / 100));
+  const initEmpPct = computeBaselineEmploymentPct(k, false, false, false);
+  const initialEmployed = Math.round(wf * initEmpPct);
+  const unemployedCount = Math.max(0, wf - initialEmployed);
+  const initialUnempPct = clamp(safeRound((unemployedCount / Math.max(1, wf)) * 100, 1), 1.8, 30.0);
 
   const labor: LaborMarketState = {
     totalWorkforce: wf,
-    employedCount: Math.max(0, wf - unemployedCount),
+    employedCount: initialEmployed,
     unemployedCount,
     unemploymentRate: initialUnempPct,
     averageWage: initialAvgWage,
@@ -542,6 +794,13 @@ export function initializeLivingEconomy(
     avgMaturityYears: 10,
     lastLoanIssueYear: worldYear,
     activeLoans,
+    bankCapital: Math.max(120, safeRound(initialDeposits * 0.14, 0)),
+    nonPerformingLoans: safeRound(Math.max(initialLoans, initialDebt) * 0.025, 0),
+    interestIncome: 0,
+    interestExpense: 0,
+    creditGrowthPct: 2.0,
+    bailoutCostThisYear: 0,
+    emergencyLiquidityThisYear: 0,
   };
 
   const budget: GovernmentBudgetState = {
@@ -653,19 +912,19 @@ export function initializeLivingEconomy(
     gdpGrowthPct: 0,
     gdpPerCapita: safeRound(gdp / Math.max(1, k.population / 1000), 1),
     valueAddedBySector: {
-      agriculture: safeRound(gdp * 0.32, 0),
-      mining: safeRound(gdp * 0.1, 0),
-      manufacturing: safeRound(gdp * 0.2, 0),
-      construction: safeRound(gdp * 0.07, 0),
-      energy: safeRound(gdp * 0.05, 0),
-      services: safeRound(gdp * 0.26, 0),
+      agriculture: initVA.agriProd,
+      mining: initVA.miningProd,
+      manufacturing: initVA.mfgProd,
+      construction: initVA.constructionProd,
+      energy: initVA.energyValueAdded,
+      services: initVA.servicesProd,
     },
     physicalWealth,
     monetaryWealth: existingTreasury + initialDeposits,
     povertyRatePct: 24,
     middleClassSharePct: 24,
     giniCoefficient: safeNum(k.society?.inequalityGini, 38),
-    infrastructureConditionPct: 86,
+    infrastructureConditionPct: initInfraCondition,
     currency,
     households: createInitialHouseholds(k.population, gdp),
     labor,
@@ -674,7 +933,7 @@ export function initializeLivingEconomy(
     constructionQueue: [],
     budget,
     banking,
-    energy: createInitialEnergy(k, owned),
+    energy: initEnergy,
     housing,
     welfare,
     corruption,
@@ -1106,85 +1365,9 @@ export function stepLivingEconomy(
     }
   }
 
-  // --- 2. Energy & Utilities ---
-  const subEra = k.techTree?.subEraIndex ?? k.techLevel * 3;
-  const energy = ec.energy;
-  const coalAvail = stock.coal ?? k.resources.coal;
-  const oilAvail = stock.petroleum ?? 0;
-  const gasAvail = stock.natural_gas ?? 0;
-  const timberAvail = stock.timber ?? k.resources.timber;
-  const hasRiver = owned.some((t) => t.hasRiver);
-
-  if (subEra >= 26 && (k.militaryExtended?.nuclearProgram === 'energy' || k.militaryExtended?.nuclearProgram === 'deterrent') && (stock.uranium ?? 0) > 2) {
-    energy.primarySource = 'nuclear';
-  } else if (subEra >= 23 && oilAvail > 10) {
-    energy.primarySource = 'oil';
-  } else if (subEra >= 24 && gasAvail > 10) {
-    energy.primarySource = 'natural_gas';
-  } else if (subEra >= 18 && coalAvail > 10) {
-    energy.primarySource = 'coal';
-  } else if (subEra >= 12 && hasRiver) {
-    energy.primarySource = 'hydropower';
-  } else if (subEra >= 8) {
-    energy.primarySource = 'charcoal';
-  } else {
-    energy.primarySource = 'firewood';
-  }
-
-  energy.demandUnits = Math.max(
-    40,
-    safeRound(k.population / 3400 + k.infrastructure.factories * 48 + k.infrastructure.workshops * 14 + k.infrastructure.hospitals * 12, 0)
-  );
-  let fuelBonus = 1.0;
-  if (energy.primarySource === 'coal') {
-    const used = Math.min(coalAvail, Math.max(1, Math.round(energy.demandUnits * 0.14)));
-    stock.coal = Math.max(0, coalAvail - used);
-    k.resources.coal = stock.coal;
-    fuelBonus = coalAvail > 12 ? 1.12 : 0.72;
-  } else if (energy.primarySource === 'oil') {
-    const used = Math.min(oilAvail, Math.max(1, Math.round(energy.demandUnits * 0.1)));
-    stock.petroleum = Math.max(0, oilAvail - used);
-    fuelBonus = oilAvail > 10 ? 1.24 : 0.75;
-  } else if (energy.primarySource === 'firewood' || energy.primarySource === 'charcoal') {
-    const used = Math.min(timberAvail, Math.max(1, Math.round(energy.demandUnits * 0.08)));
-    stock.timber = Math.max(0, timberAvail - used);
-    k.resources.timber = stock.timber;
-    fuelBonus = timberAvail > 15 ? 0.98 : 0.76;
-  } else if (energy.primarySource === 'nuclear') {
-    fuelBonus = 1.35;
-  }
-  energy.capacityUnits = Math.max(60, safeRound(energy.demandUnits * 1.08 * fuelBonus, 0));
-  energy.productionUnits = Math.min(energy.capacityUnits, safeRound(energy.demandUnits * fuelBonus, 0));
-  energy.shortagePct =
-    energy.productionUnits >= energy.demandUnits
-      ? 0
-      : clamp(safeRound(((energy.demandUnits - energy.productionUnits) / Math.max(1, energy.demandUnits)) * 100, 1), 0, 80);
-  energy.pricePerUnit = clamp(
-    safeRound((energy.primarySource === 'oil' ? 18 : energy.primarySource === 'coal' ? 12 : 8) * (1 + energy.shortagePct / 80), 1),
-    3,
-    60
-  );
-  energy.pollutionIndex = clamp(
-    safeRound(
-      energy.pollutionIndex * 0.85 +
-        (energy.primarySource === 'coal' ? 35 : energy.primarySource === 'oil' ? 28 : 4) * 0.15 +
-        k.infrastructure.factories * 1.2,
-      0
-    ),
-    2,
-    98
-  );
-  energy.gridCoveragePct =
-    subEra >= 22
-      ? clamp(safeRound(35 + k.infrastructure.factories * 11 + k.urbanization * 0.4, 0), 10, 99)
-      : subEra >= 18
-      ? clamp(safeRound(10 + k.infrastructure.factories * 8, 0), 0, 45)
-      : 0;
-  energy.sourceMixPct = {
-    [energy.primarySource]: energy.primarySource === 'nuclear' ? 55 : 70,
-    ...(hasRiver ? { hydropower: 15 } : {}),
-    ...(subEra >= 29 ? { solar: 10, wind: 10 } : { firewood: 15 }),
-  };
+  // --- 2. Energy & Utilities (shared helper with initializeLivingEconomy) ---
+  const energy = computeEnergySnapshot(k, owned, stock, true, ec.energy.pollutionIndex);
+  ec.energy = energy;
 
   // --- 3. Construction Queue Progression (real materials, labor & money) ---
   let constructionSpend = 0;
@@ -1280,28 +1463,30 @@ export function stepLivingEconomy(
     95
   );
 
-  // --- 5. Labor Market & Occupations ---
+  // --- 5. Labor Market & Occupations (coupled to business health, credit & shocks) ---
   const labor = ec.labor;
   const strikePenalty = k.society?.activeStrike || labor.strikeActive ? 0.85 : 1.0;
-  const energyPenalty = 1 - energy.shortagePct / 220;
-  const eduFactor = 0.85 + (k.society?.educationIndex ?? 30) / 140;
-  const techFactor = 0.8 + k.techLevel * 0.14;
-  const prevGdp = Math.max(400, ec.gdp);
+  const energyPenalty = 1 - energy.shortagePct / 190;
   const prevTotalWf = Math.max(1, labor.totalWorkforce);
+  const prevFailures = safeNum(ec.totalBusinessFailures, 0);
+  const prevCreditCrunch = ec.banking.creditCrunchActive;
 
   labor.totalWorkforce = Math.max(6000, Math.round(k.population * 0.56));
+  const failureUnemploymentDrag = Math.min(0.11, prevFailures * 0.015);
+  const creditUnemploymentDrag = prevCreditCrunch ? 0.045 : 0;
+  const infraUnemploymentDrag = ec.infrastructureConditionPct < 60 ? ((60 - ec.infrastructureConditionPct) / 100) * 0.12 : 0;
+  const recessionActive = ec.activeShocks.some((s) => s.kind === 'recession' || s.kind === 'depression');
   const empBasePct = clamp(
-    0.88 +
-      (k.infrastructure.factories * 0.015 + k.infrastructure.markets * 0.01 + k.infrastructure.workshops * 0.008) -
-      (ec.currency.crisisActive ? 0.09 : 0) -
-      (opts.famine ? 0.06 : 0) -
-      (ec.activeShocks.some((s) => s.kind === 'recession' || s.kind === 'depression') ? 0.07 : 0),
-    0.72,
+    computeBaselineEmploymentPct(k, ec.currency.crisisActive, opts.famine, recessionActive) -
+      failureUnemploymentDrag -
+      creditUnemploymentDrag -
+      infraUnemploymentDrag,
+    0.55,
     0.975
   );
   labor.employedCount = Math.round(labor.totalWorkforce * empBasePct);
   labor.unemployedCount = Math.max(0, labor.totalWorkforce - labor.employedCount);
-  labor.unemploymentRate = clamp(safeRound((labor.unemployedCount / Math.max(1, labor.totalWorkforce)) * 100, 1), 1.8, 30.0);
+  labor.unemploymentRate = clamp(safeRound((labor.unemployedCount / Math.max(1, labor.totalWorkforce)) * 100, 1), 1.8, 45.0);
 
   const wageTarget = Math.max(
     0.05,
@@ -1353,70 +1538,43 @@ export function stepLivingEconomy(
     occ.wageAnnual = safeRound(labor.averageWage * skillMult, 4);
   }
 
-  // --- 6. Interconnected Production Chains & Business Sectors ---
-  const corrDrag = Math.max(0.55, 1 - k.corruption / 145);
-  const instDrag = 0.78 + (opts.institutionalEfficiency / 100) * 0.3;
+  // --- 6. Interconnected Production Chains & Business Sectors (shared with initialization) ---
   const sanctionMult = Math.max(
     0.72,
     1 -
       world.relations.filter((r) => (r.kingdomAId === k.id || r.kingdomBId === k.id) && r.treaty === 'embargo').length * 0.08
   );
-  const envMult = 0.78 + (corr.soilHealthPct / 100) * 0.25;
-  const prodMult = strikePenalty * energyPenalty * eduFactor * corrDrag * instDrag * opts.civilWarTaxPenalty;
+  const importCostMult = clamp(safeNum(ec.currency.importCostMultiplier, 1 / Math.max(0.25, ec.currency.exchangeRate)), 0.75, 3.2);
+  ec.currency.importCostMultiplier = safeRound(importCostMult, 2);
+  const creditCrunchFactor = prevCreditCrunch ? 0.91 : 1.0;
 
-  const agriProd = Math.max(
-    180,
-    safeRound(
-      (k.population / 760) *
-        (1 + k.infrastructure.farms * 0.22) *
-        envMult *
-        (opts.famine ? 0.58 : 1.0) *
-        (0.85 + k.techLevel * 0.08) *
-        strikePenalty,
-      0
-    )
-  );
-  const miningProd = Math.max(
-    60,
-    safeRound(
-      (owned.filter((t) => (t.deposits?.some((d) => d.discovered) ?? false)).length * 48 + k.infrastructure.mines * 75) *
-        prodMult *
-        (0.8 + k.techLevel * 0.1),
-      0
-    )
-  );
-  const inputIronAvail = stock.iron ?? k.resources.iron;
-  const inputCoalAvail = stock.coal ?? k.resources.coal;
-  const mfgInputFactor = inputIronAvail > 5 ? (inputCoalAvail > 5 || k.techLevel < 6 ? 1.0 : 0.78) : 0.62;
-  const mfgProd = Math.max(
-    80,
-    safeRound(
-      (k.infrastructure.workshops * 130 + k.infrastructure.factories * 340 + k.population / 1200) *
-        mfgInputFactor *
-        prodMult *
-        techFactor,
-      0
-    )
-  );
+  const va = computeSectorValueAdded({
+    k,
+    owned,
+    stock,
+    energy,
+    soilHealthPct: corr.soilHealthPct,
+    infraConditionPct: ec.infrastructureConditionPct,
+    institutionalEfficiency: opts.institutionalEfficiency,
+    strikeActive: Boolean(k.society?.activeStrike || labor.strikeActive),
+    famine: opts.famine,
+    civilWarTaxPenalty: opts.civilWarTaxPenalty,
+    sanctionMult,
+    activeTradePartners: opts.activeTradePartners,
+    constructionSpend,
+    activeConstructionCount: ec.constructionQueue.length,
+    creditCrunchFactor,
+  });
+
+  const { agriProd, miningProd, mfgProd, constructionProd, energyValueAdded, servicesProd, realGdp, infraMult } = va;
+
   // Consume industrial iron input genuinely
   if (mfgProd > 100) {
+    const inputIronAvail = stock.iron ?? k.resources.iron;
     const ironUsed = Math.min(inputIronAvail, Math.max(1, Math.round(k.infrastructure.factories * 5 + k.infrastructure.workshops * 2)));
     stock.iron = Math.max(0, inputIronAvail - ironUsed);
     k.resources.iron = stock.iron;
   }
-
-  const constructionProd = Math.max(40, safeRound(constructionSpend * 0.8 + k.population / 2200 + ec.constructionQueue.length * 45, 0));
-  const energyValueAdded = Math.max(40, safeRound(energy.productionUnits * energy.pricePerUnit * 0.25, 0));
-  const servicesProd = Math.max(
-    120,
-    safeRound(
-      (k.infrastructure.markets * 110 + k.infrastructure.ports * 95 + k.infrastructure.universities * 85 + k.infrastructure.hospitals * 70 + k.population / 1100) *
-        (0.8 + opts.activeTradePartners * 0.06) *
-        sanctionMult *
-        prodMult,
-      0
-    )
-  );
 
   ec.valueAddedBySector = {
     agriculture: agriProd,
@@ -1428,18 +1586,15 @@ export function stepLivingEconomy(
   };
 
   // True GDP = sum of real sector value added (transfers like payroll/pensions NOT double-counted!)
-  const realGdp = Math.max(
-    450,
-    safeRound(agriProd + miningProd + mfgProd + constructionProd + energyValueAdded + servicesProd, 0)
-  );
-  const priceFactor = clamp(ec.currency.purchasingPowerIndex > 0 ? 100 / ec.currency.purchasingPowerIndex : 1, 0.5, 12);
-  const nominalGdp = safeRound(realGdp * priceFactor, 0);
-  ec.gdpGrowthPct = safeRound(((realGdp - ec.realGdp) / Math.max(1, ec.realGdp)) * 100, 1);
+  const prevRealGdp = Math.max(1, ec.realGdp);
+  const cpi = clamp(safeNum(ec.currency.cpi, ec.currency.purchasingPowerIndex > 0 ? (100 / ec.currency.purchasingPowerIndex) * 100 : 100), 40, 2000);
+  const nominalGdp = Math.max(450, safeRound(realGdp * (cpi / 100), 0));
+  ec.gdpGrowthPct = safeRound(((realGdp - prevRealGdp) / prevRealGdp) * 100, 1);
   ec.realGdp = realGdp;
-  ec.gdp = Math.max(450, nominalGdp);
+  ec.gdp = nominalGdp;
   ec.gdpPerCapita = safeRound(realGdp / Math.max(1, k.population / 1000), 1);
 
-  // Update 12 business sectors with real revenues, payroll, input costs, maintenance, taxes & profit/loss
+  // Update 12 business sectors with full operating costs, health status, debt defaults & bankruptcies
   const sectorRevShares: Record<BusinessSectorId, number> = {
     farms: agriProd,
     mines: miningProd,
@@ -1459,47 +1614,148 @@ export function stepLivingEconomy(
   let totalSoeProfit = 0;
   let totalBusinessPayroll = 0;
   let totalBankruptcies = 0;
+  let totalNewFirms = 0;
+  let totalBusinessDefaults = 0;
+  let totalBusinessLoanDefaultAmount = 0;
   const bizTaxRate = ec.budget.businessTaxRatePct / 100;
+  const transportInfraPenalty = 1 + Math.max(0, 80 - ec.infrastructureConditionPct) * 0.012;
+  const interestRateFrac = clamp(ec.banking.policyInterestRatePct / 100, 0.02, 0.28);
 
   for (const id of Object.keys(ec.businesses) as BusinessSectorId[]) {
     const b = ec.businesses[id];
     const rev = Math.max(0, sectorRevShares[id]);
     const capTarget = Math.max(60, safeRound(rev * (1.15 + (k.society?.businessConfidence ?? 65) * 0.002), 0));
-    const payroll = safeRound(rev * (id === 'farms' ? 0.38 : id === 'factories' ? 0.36 : id === 'services' ? 0.5 : 0.42) * (strikePenalty < 1 ? 0.92 : 1), 0);
-    const inputCost = safeRound(rev * (id === 'factories' || id === 'workshops' ? 0.34 : id === 'construction' ? 0.36 : 0.22) * (1 + energy.shortagePct / 200), 0);
-    const maint = safeRound(rev * 0.075, 0);
-    const preTax = rev - payroll - inputCost - maint;
+    const wageCostMult = 1 + Math.max(0, labor.wageGrowthPct) * 0.004;
+    const payroll = safeRound(
+      rev * (id === 'farms' ? 0.4 : id === 'factories' ? 0.37 : id === 'services' ? 0.49 : 0.42) * (strikePenalty < 1 ? 0.92 : 1) * wageCostMult,
+      0
+    );
+    const importExposure = id === 'factories' || id === 'workshops' || id === 'energy' ? 0.32 : id === 'retail' ? 0.2 : 0.1;
+    const inputCost = safeRound(
+      rev *
+        (id === 'factories' || id === 'workshops' ? 0.32 : id === 'construction' ? 0.34 : 0.22) *
+        (1 + energy.shortagePct / 140) *
+        (1 + (importCostMult - 1) * importExposure),
+      0
+    );
+    const maint = safeRound(rev * 0.08 * (1 + Math.max(0, 85 - ec.infrastructureConditionPct) * 0.012), 0);
+    const rentCost = safeRound(rev * (id === 'retail' || id === 'services' ? 0.06 : 0.035) * (1 + ec.housing.shortagePct * 0.008), 0);
+    const transportCost = safeRound(rev * (id === 'shipping' || id === 'merchants' || id === 'farms' ? 0.06 : 0.035) * transportInfraPenalty, 0);
+    const storageCost = safeRound(b.inventoryValue * 0.025, 0);
+    const interestCost = safeRound(b.debt * interestRateFrac, 0);
+    const operatingCosts = payroll + inputCost + maint + rentCost + transportCost + storageCost + interestCost;
+    const preTax = rev - operatingCosts;
     const tax = preTax > 0 ? safeRound(preTax * bizTaxRate, 0) : 0;
-    const expenses = payroll + inputCost + maint + tax;
+    const expenses = operatingCosts + tax;
     const profit = rev - expenses;
 
     b.revenue = rev;
     b.capacity = capTarget;
-    b.capacityUtilizationPct = clamp(safeRound((rev / Math.max(1, capTarget)) * 100, 0), 25, 100);
+    b.capacityUtilizationPct = clamp(safeRound((rev / Math.max(1, capTarget)) * 100, 0), 20, 100);
     b.payroll = payroll;
     b.inputCost = inputCost;
     b.maintenanceCost = maint;
+    b.rentCost = rentCost;
+    b.transportCost = transportCost;
+    b.storageCost = storageCost;
+    b.interestCost = interestCost;
     b.taxes = tax;
     b.expenses = expenses;
     b.profit = profit;
     b.bankruptciesThisYear = 0;
     b.newFirmsThisYear = 0;
-    b.assets = Math.max(50, safeRound(b.assets + profit * 0.25, 0));
+    b.loanDefaultedThisYear = 0;
+    b.acquiredThisYear = 0;
+    b.mergedThisYear = 0;
+    b.assets = Math.max(40, safeRound(b.assets + profit * 0.28, 0));
+    b.inventoryValue = Math.max(0, safeRound(b.inventoryValue + (rev < capTarget * 0.72 ? rev * 0.04 : -b.inventoryValue * 0.03), 0));
 
-    if (profit < -rev * 0.08 && b.firmCount > 1) {
-      b.bankruptciesThisYear = 1;
-      b.firmCount = Math.max(1, b.firmCount - 1);
-      totalBankruptcies += 1;
-    } else if (profit > rev * 0.14 && rng.chance(0.32)) {
+    // Firms borrow when profitable & credit available; accumulate debt when struggling
+    if (profit < 0) {
+      b.consecutiveLossYears = (b.consecutiveLossYears ?? 0) + 1;
+      if (!prevCreditCrunch) {
+        b.debt = Math.min(b.assets * 1.4, safeRound(b.debt + Math.abs(profit) * 0.45, 0));
+      }
+    } else {
+      b.consecutiveLossYears = 0;
+      if (b.debt > 0) {
+        b.debt = Math.max(0, safeRound(b.debt - profit * 0.22, 0));
+      }
+    }
+
+    const marginPct = rev > 0 ? (profit / rev) * 100 : 0;
+    let status: BusinessHealthStatus = 'stable';
+    if (b.stateOwnedCount > 0 && b.stateOwnedCount >= b.firmCount) {
+      status = 'nationalized';
+    } else if (b.debt > b.assets * 0.95 && (b.consecutiveLossYears ?? 0) >= 2) {
+      status = 'insolvent';
+    } else if (marginPct >= 10) {
+      status = 'profitable';
+    } else if (marginPct >= 3) {
+      status = 'stable';
+    } else if (marginPct >= 0) {
+      status = 'struggling';
+    } else {
+      status = 'loss_making';
+    }
+
+    // Real bankruptcy, default, layoff & consolidation dynamics
+    if ((status === 'insolvent' || (profit < -rev * 0.05 && (b.consecutiveLossYears ?? 0) >= 1)) && b.firmCount > 1) {
+      const failCount = status === 'insolvent' ? Math.min(b.firmCount - 1, Math.max(1, Math.ceil(b.firmCount * 0.12))) : 1;
+      b.bankruptciesThisYear = failCount;
+      b.firmCount = Math.max(1, b.firmCount - failCount);
+      b.employees = Math.max(0, safeRound(b.employees * (1 - 0.08 * failCount), 0));
+      totalBankruptcies += failCount;
+      if (b.debt > 0) {
+        const defaultAmt = safeRound(Math.min(b.debt, b.debt * (status === 'insolvent' ? 0.35 : 0.18)), 0);
+        b.debt = Math.max(0, b.debt - defaultAmt);
+        b.loanDefaultedThisYear = defaultAmt;
+        totalBusinessDefaults += 1;
+        totalBusinessLoanDefaultAmount += defaultAmt;
+      }
+      status = failCount >= 2 ? 'bankrupt' : status;
+    } else if (marginPct > 11 && !prevCreditCrunch && rng.chance(0.35)) {
       b.newFirmsThisYear = 1;
       b.firmCount += 1;
+      b.employees = safeRound(b.employees * 1.03, 0);
+      totalNewFirms += 1;
+    } else if (status === 'struggling' && b.firmCount > 3 && rng.chance(0.1)) {
+      b.mergedThisYear = 1;
+      b.firmCount -= 1;
+      status = 'merged';
     }
+    b.status = status;
 
     totalBusinessTax += tax;
     totalBusinessPayroll += payroll;
     if (b.stateOwnedCount > 0 && b.firmCount > 0 && profit > 0) {
       totalSoeProfit += safeRound(profit * (b.stateOwnedCount / b.firmCount), 0);
     }
+  }
+  ec.totalBusinessFailures = totalBankruptcies;
+  ec.totalBusinessCreations = totalNewFirms;
+  if (totalBusinessLoanDefaultAmount > 0) {
+    recordTransaction(ec, {
+      year: world.year,
+      kingdomId: k.id,
+      type: 'business_default',
+      payer: 'Distressed Business Sectors',
+      receiver: 'Commercial Banks',
+      amount: totalBusinessLoanDefaultAmount,
+      explanation: `${totalBusinessDefaults} sector(s) defaulted on ${totalBusinessLoanDefaultAmount.toLocaleString()} ${ec.currency.code} of commercial debt following sustained losses.`,
+      countsAsGdp: false,
+    });
+  }
+  // Adjust unemployment slightly when bankruptcies hit this year (immediate shock!)
+  if (totalBankruptcies > 0) {
+    const layoffBoost = Math.min(8.5, totalBankruptcies * 0.9);
+    labor.unemploymentRate = clamp(safeRound(labor.unemploymentRate + layoffBoost, 1), 1.8, 48.0);
+    labor.unemployedCount = Math.round(labor.totalWorkforce * (labor.unemploymentRate / 100));
+    labor.employedCount = Math.max(0, labor.totalWorkforce - labor.unemployedCount);
+  }
+  // Keep infrastructure drag visible when maintenance/fiscal stress occurs
+  if (infraMult < 0.9 && totalBankruptcies > 0) {
+    ec.infrastructureConditionPct = clamp(safeRound(ec.infrastructureConditionPct - 1, 0), 20, 100);
   }
 
   // --- 7. Real Commodity Market Prices (Supply/Demand) ---
@@ -1523,12 +1779,14 @@ export function stepLivingEconomy(
         : (servicesProd * 0.3) / Math.max(1, c.basePrice);
     c.domesticProduction = Math.max(10, safeRound(supplyBase, 0));
     const warDemandMult = id === 'weapons' && k.status === 'at_war' ? 1.85 : 1.0;
-    const baseDemand = c.domesticProduction * (id === 'food' && opts.famine ? 1.38 : 0.98) * warDemandMult;
+    const baseDemand = c.domesticProduction * (id === 'food' && opts.famine ? 1.55 : 0.98) * warDemandMult;
     c.householdDemand = safeRound(baseDemand * (id === 'weapons' ? 0.1 : 0.65), 0);
     c.industrialDemand = safeRound(baseDemand * (id === 'food' ? 0.08 : 0.25), 0);
     c.governmentDemand = safeRound(baseDemand * (id === 'weapons' ? 0.85 : 0.1), 0);
     c.totalDemand = Math.max(1, c.householdDemand + c.industrialDemand + c.governmentDemand);
-    c.imports = safeRound(Math.max(0, c.totalDemand - c.domesticProduction) * 0.6 * sanctionMult, 0);
+    const tradeAccessMult = opts.activeTradePartners > 0 ? Math.min(1, 0.45 + opts.activeTradePartners * 0.2) : 0.18;
+    const fxAvailMult = safeNum(ec.currency.foreignReserves, ec.trade.foreignAssets) > 50 ? 1.0 : 0.35;
+    c.imports = safeRound(Math.max(0, c.totalDemand - c.domesticProduction) * 0.55 * sanctionMult * tradeAccessMult * fxAvailMult, 0);
     c.exports = safeRound(Math.max(0, c.domesticProduction - c.totalDemand) * 0.55 * sanctionMult, 0);
     c.totalSupply = Math.max(1, c.domesticProduction + c.imports);
     c.inventory = Math.max(0, safeRound(c.inventory + c.totalSupply - c.totalDemand - c.exports, 0));
@@ -1537,10 +1795,11 @@ export function stepLivingEconomy(
         ? 0
         : clamp(safeRound(((c.totalDemand - c.totalSupply) / Math.max(1, c.totalDemand)) * 100, 1), 0, 90);
     if (id === 'food') foodShortagePct = c.shortagePct;
-    const scarcityMult = clamp(c.totalDemand / Math.max(1, c.totalSupply), 0.72, 1.55);
+    const scarcityMult = clamp(c.totalDemand / Math.max(1, c.totalSupply), 0.72, id === 'food' ? 2.4 : 1.7);
     const prevPrice = c.price;
+    const priceAdapt = id === 'food' && c.shortagePct > 5 ? 0.45 : 0.28;
     const nextPrice = clamp(
-      safeRound(prevPrice * 0.72 + c.basePrice * scarcityMult * (1 + ec.currency.inflationRate / 180) * 0.28, 1),
+      safeRound(prevPrice * (1 - priceAdapt) + c.basePrice * scarcityMult * (1 + ec.currency.inflationRate / 180) * priceAdapt, 1),
       c.basePrice * 0.5,
       c.basePrice * 4.5
     );
@@ -1607,8 +1866,13 @@ export function stepLivingEconomy(
     800
   );
 
-  // Update 5 household classes with exact reconciliation: income - consumption - taxes - savings = remainingBalance
-  const totalHHIncome = Math.max(300, safeRound(totalBusinessPayroll + realGdp * 0.22, 0));
+  // Update 5 household classes with government payroll inflows, essential spending breakdown & exact identity:
+  // income - consumption - taxes - savings = remainingBalance (0)
+  const milPayrollActual = safeRound(opts.armyUpkeep * 0.68, 0);
+  const civilServantsActual = safeRound(owned.length * 18 + k.population / 12_000, 0);
+  const welfareTransferActual = safeRound((ec.budget.welfareBudgetPct / 100) * Math.max(120, (ec.budget.revenue.total || realGdp * 0.2) * 0.35), 0);
+  const govWagesToHouseholds = milPayrollActual + civilServantsActual;
+  const totalHHIncome = Math.max(300, safeRound(totalBusinessPayroll + govWagesToHouseholds + welfareTransferActual * 0.8 + realGdp * 0.14, 0));
   const incomeShares: Record<HouseholdClassId, number> = {
     poor: 0.075,
     working: 0.275,
@@ -1619,15 +1883,36 @@ export function stepLivingEconomy(
   let weightedPoverty = 0;
   let totalHouseholdTax = 0;
   let totalSalesTaxBase = 0;
+  let totalHouseholdSavings = 0;
+  let totalHouseholdDefaults = 0;
+  const foodPriceRatio = clamp(ec.commodities.food.price / Math.max(0.5, ec.commodities.food.basePrice), 0.6, 3.5);
+  const rentPressure = 1 + ec.housing.shortagePct / 140;
+  const energyPricePressure = clamp(energy.pricePerUnit / 10, 0.7, 2.8);
+
   for (const id of Object.keys(ec.households) as HouseholdClassId[]) {
     const hh = ec.households[id];
     const inc = safeRound(totalHHIncome * incomeShares[id], 0);
     const rateMult = id === 'poor' ? 0.4 : id === 'working' ? 0.85 : id === 'middle' ? 1.05 : id === 'wealthy' ? 1.25 : 0.9;
     const effTaxRate = clamp((k.taxRate / 100) * rateMult * (1 - corr.taxEvasionPct / 140), 0.02, 0.42);
     const taxes = safeRound(inc * effTaxRate, 0);
-    const saveRate = id === 'poor' ? 0.01 : id === 'working' ? 0.06 : id === 'middle' ? 0.13 : id === 'wealthy' ? 0.22 : 0.26;
-    const savings = safeRound(Math.max(0, inc - taxes) * saveRate, 0);
-    const consumption = Math.max(0, inc - taxes - savings);
+    const disposable = Math.max(0, inc - taxes);
+    const baseSaveRate = id === 'poor' ? 0.01 : id === 'working' ? 0.06 : id === 'middle' ? 0.13 : id === 'wealthy' ? 0.22 : 0.26;
+    const inflationSqueeze = Math.max(0, (foodPriceRatio - 1) * 0.04 + Math.max(0, ec.currency.inflationRate - 4) * 0.004);
+    const saveRate = Math.max(0, baseSaveRate - (id === 'poor' || id === 'working' ? inflationSqueeze : inflationSqueeze * 0.4));
+    const savings = safeRound(disposable * saveRate, 0);
+    const consumption = Math.max(0, disposable - savings);
+
+    // Essential spending breakdown inside consumption
+    const foodShare = clamp((id === 'poor' ? 0.48 : id === 'working' ? 0.34 : id === 'middle' ? 0.22 : 0.12) * foodPriceRatio, 0.05, 0.68);
+    const housingShare = clamp((id === 'poor' ? 0.24 : id === 'working' ? 0.26 : id === 'middle' ? 0.22 : 0.15) * rentPressure, 0.05, 0.42);
+    const energyShare = clamp((id === 'poor' ? 0.09 : 0.07) * energyPricePressure, 0.03, 0.18);
+    const foodExpense = safeRound(consumption * Math.min(0.65, foodShare), 0);
+    const housingExpense = safeRound(consumption * Math.min(0.4, housingShare), 0);
+    const energyExpense = safeRound(consumption * Math.min(0.16, energyShare), 0);
+    const remCons = Math.max(0, consumption - foodExpense - housingExpense - energyExpense);
+    const healthcareExpense = safeRound(remCons * 0.35, 0);
+    const educationExpense = safeRound(remCons * 0.25, 0);
+    const debtPayment = hh.debtStock > 0 ? Math.min(safeRound(hh.debtStock * 0.1, 0), safeRound(remCons * 0.2, 0)) : 0;
 
     hh.householdCount = Math.max(20, Math.round(hhDemand * (hh.sharePct / 100)));
     hh.annualIncome = inc;
@@ -1635,21 +1920,80 @@ export function stepLivingEconomy(
     hh.annualSavings = savings;
     hh.annualConsumption = consumption;
     hh.remainingBalance = inc - consumption - taxes - savings; // exact 0 identity
-    hh.wealthStock = Math.max(0, safeRound(hh.wealthStock + savings, 0));
+    hh.foodExpense = foodExpense;
+    hh.housingExpense = housingExpense;
+    hh.energyExpense = energyExpense;
+    hh.healthcareExpense = healthcareExpense;
+    hh.educationExpense = educationExpense;
+    hh.debtPayment = debtPayment;
+    hh.disposableIncome = disposable;
+    hh.purchasingPowerIndex = clamp(safeRound(100 / Math.max(0.5, foodPriceRatio * 0.55 + rentPressure * 0.25 + (cpi / 100) * 0.2), 1), 15, 160);
+    hh.depositLossThisYear = 0;
+    hh.debtDefaultedThisYear = 0;
+
+    // Household debt stress & default during unemployment/food spikes
+    if (labor.unemploymentRate >= 18 && foodPriceRatio >= 1.25 && hh.debtStock > 0 && (id === 'poor' || id === 'working')) {
+      const defAmt = safeRound(hh.debtStock * 0.15, 0);
+      hh.debtStock = Math.max(0, hh.debtStock - defAmt);
+      hh.debtDefaultedThisYear = defAmt;
+      totalHouseholdDefaults += defAmt;
+    }
+
+    hh.wealthStock = Math.max(0, safeRound(hh.wealthStock + savings - (hh.wageArrears > 0 ? Math.min(hh.wealthStock * 0.02, 5) : 0), 0));
     hh.housingAccess = clamp(100 - ec.housing.overcrowdingPct + (id === 'elite' || id === 'wealthy' ? 28 : 0), 15, 100);
     hh.povertySharePct =
       id === 'poor'
-        ? clamp(safeRound(72 + labor.unemploymentRate * 1.1 + foodShortagePct * 0.4 - ec.budget.welfareBudgetPct * 1.6, 1), 15, 98)
+        ? clamp(
+            safeRound(
+              62 + labor.unemploymentRate * 1.15 + foodShortagePct * 0.5 + (foodPriceRatio - 1) * 18 - ec.budget.welfareBudgetPct * 1.6,
+              1
+            ),
+            10,
+            99
+          )
         : id === 'working'
-        ? clamp(safeRound(10 + labor.unemploymentRate * 0.8 - ec.budget.welfareBudgetPct * 0.8, 1), 2, 55)
+        ? clamp(safeRound(8 + labor.unemploymentRate * 0.85 + Math.max(0, foodPriceRatio - 1.1) * 14 - ec.budget.welfareBudgetPct * 0.8, 1), 1, 65)
+        : id === 'middle' && labor.unemploymentRate > 20 && ec.currency.inflationRate > 12
+        ? clamp(safeRound((labor.unemploymentRate - 18) * 0.5, 1), 0, 22)
         : 0;
-    hh.livingStandard = clamp(safeRound(100 - hh.povertySharePct * 0.55 - ec.currency.inflationRate * 0.7 + (id === 'elite' ? 22 : id === 'wealthy' ? 14 : 0), 0), 10, 99);
+    hh.livingStandard = clamp(
+      safeRound(
+        96 -
+          hh.povertySharePct * 0.55 -
+          Math.max(0, ec.currency.inflationRate) * 0.85 -
+          Math.max(0, foodPriceRatio - 1) * 16 +
+          (id === 'elite' ? 22 : id === 'wealthy' ? 14 : 0),
+        0
+      ),
+      8,
+      99
+    );
     weightedPoverty += hh.povertySharePct * (hh.sharePct / 100);
     totalHouseholdTax += taxes;
     totalSalesTaxBase += consumption;
+    totalHouseholdSavings += savings;
   }
-  ec.povertyRatePct = clamp(safeRound(weightedPoverty, 1), 2, 82);
+  ec.povertyRatePct = clamp(safeRound(weightedPoverty, 1), 2, 88);
+  ec.destituteRatePct = clamp(safeRound(ec.povertyRatePct * (0.18 + foodShortagePct * 0.008 + (labor.unemploymentRate > 18 ? 0.1 : 0)), 1), 0.5, 60);
+  ec.upperMiddleSharePct = safeRound(ec.households.middle.sharePct * 0.35 + ec.households.wealthy.sharePct * 0.4, 1);
   ec.middleClassSharePct = ec.households.middle.sharePct;
+  ec.migrationPressurePct = clamp(
+    safeRound(Math.max(0, ec.povertyRatePct - 20) * 0.9 + Math.max(0, labor.unemploymentRate - 12) * 1.3 + Math.max(0, ec.currency.inflationRate - 8) * 1.1, 0),
+    0,
+    95
+  );
+  if (totalHouseholdDefaults > 0) {
+    recordTransaction(ec, {
+      year: world.year,
+      kingdomId: k.id,
+      type: 'household_default',
+      payer: 'Distressed Households',
+      receiver: 'Lenders',
+      amount: totalHouseholdDefaults,
+      explanation: `Households defaulted on ${totalHouseholdDefaults.toLocaleString()} ${ec.currency.code} of consumer/housing debt under high unemployment & food costs.`,
+      countsAsGdp: false,
+    });
+  }
   // Emergent Gini from top vs bottom shares, property access & corruption
   ec.giniCoefficient = clamp(
     safeRound(
@@ -1661,7 +2005,7 @@ export function stepLivingEconomy(
       1
     ),
     20,
-    82
+    85
   );
 
   // --- 10. Government Budget & Revenue/Expenditure Reconciliation ---
@@ -1761,15 +2105,51 @@ export function stepLivingEconomy(
   ec.budget.debtToGdpPct = safeRound(debtToGdp * 100, 1);
   ec.budget.debtServicingRatioPct = safeRound((exp.debtInterest / Math.max(1, rev.total)) * 100, 1);
 
-  // --- 11. Banking, Financing Deficits, Inflation & FX ---
+  // --- 11. Banking Balance Sheets, Defaults, Credit Crises & Financing Deficits ---
   const bk = ec.banking;
-  bk.commercialBanksCount =
-    bankingStage === 'moneylenders' ? 0 : bankingStage === 'merchant_guilds' ? 1 : bankingStage === 'commercial_banks' ? Math.max(2, k.infrastructure.markets) : Math.max(4, k.infrastructure.markets + 2);
-  bk.deposits = Math.max(0, safeRound(bk.deposits + totalHHIncome * 0.035 - totalBankruptcies * 40, 0));
+  bk.commercialBanksCount = Math.max(
+    bankingStage === 'moneylenders' ? 0 : 1,
+    bk.commercialBanksCount || (bankingStage === 'moneylenders' ? 0 : bankingStage === 'merchant_guilds' ? 1 : bankingStage === 'commercial_banks' ? Math.max(2, k.infrastructure.markets) : Math.max(4, k.infrastructure.markets + 2))
+  );
+  bk.bailoutCostThisYear = 0;
+  bk.emergencyLiquidityThisYear = 0;
+
+  // Deposits flow from real household savings (no arbitrary money creation!)
+  const prevDeposits = bk.deposits;
+  bk.deposits = Math.max(0, safeRound(bk.deposits + totalHouseholdSavings * 0.55, 0));
   bk.reserves = safeRound(bk.deposits * clamp(bk.reserveRatioPct / 100, 0.08, 0.4), 0);
-  bk.badLoanPct = clamp(safeRound(2.0 + totalBankruptcies * 1.8 + (ec.currency.crisisActive ? 6 : 0) + (opts.famine ? 3 : 0), 1), 0.5, 38);
-  bk.bankRunRiskPct = clamp(safeRound(bk.badLoanPct * 1.4 + (100 - ec.currency.confidenceIndex) * 0.45 - (bk.depositInsuranceActive ? 20 : 0), 0), 1, 95);
-  bk.creditCrunchActive = bk.badLoanPct >= 14 || bk.bankRunRiskPct >= 55;
+
+  // Real Non-Performing Loans accumulate from business + household defaults + sovereign stress
+  const prevNpl = safeNum(bk.nonPerformingLoans, safeRound(bk.loansOutstanding * (bk.badLoanPct / 100), 0));
+  const sovereignArrearsNpl = ec.budget.overallBalance < 0 && debtToGdp >= 1.1 ? Math.abs(ec.budget.overallBalance) * 0.25 : 0;
+  const resolvedNpl = safeRound(prevNpl * 0.22, 0);
+  const newNpl = Math.max(0, safeRound(prevNpl - resolvedNpl + totalBusinessLoanDefaultAmount + totalHouseholdDefaults + sovereignArrearsNpl, 0));
+  bk.nonPerformingLoans = Math.min(bk.loansOutstanding, newNpl);
+  bk.badLoanPct = clamp(safeRound((bk.nonPerformingLoans / Math.max(1, bk.loansOutstanding)) * 100, 1), 0.5, 65);
+
+  // Bank profitability & capital balance sheet
+  const performingLoans = Math.max(0, bk.loansOutstanding - bk.nonPerformingLoans);
+  bk.interestIncome = safeRound(performingLoans * (bk.policyInterestRatePct / 100 + 0.015), 0);
+  bk.interestExpense = safeRound(bk.deposits * (Math.max(0.5, bk.policyInterestRatePct - 1.2) / 100), 0);
+  const loanWriteOffs = safeRound((totalBusinessLoanDefaultAmount + totalHouseholdDefaults) * 0.65 + (bk.badLoanPct >= 14 ? bk.nonPerformingLoans * 0.06 : 0), 0);
+  const prevBankCap = safeNum(bk.bankCapital, Math.max(120, safeRound(prevDeposits * 0.14, 0)));
+  bk.bankCapital = Math.max(0, safeRound(prevBankCap + (bk.interestIncome - bk.interestExpense) * 0.35 - loanWriteOffs, 0));
+
+  bk.bankRunRiskPct = clamp(
+    safeRound(
+      bk.badLoanPct * 1.85 +
+        (100 - ec.currency.confidenceIndex) * 0.5 +
+        (bk.bankCapital < bk.deposits * 0.05 ? 25 : 0) -
+        (bk.depositInsuranceActive ? 18 : 0),
+      0
+    ),
+    1,
+    98
+  );
+  bk.creditCrunchActive = bk.badLoanPct >= 14 || bk.bankRunRiskPct >= 55 || bk.bankCapital < bk.deposits * 0.04;
+  bk.creditGrowthPct = bk.creditCrunchActive
+    ? -3.5
+    : clamp(safeRound(3.4 + Math.max(0, ec.gdpGrowthPct) * 0.55 - Math.max(0, bk.badLoanPct - 9) * 0.45, 1), -6, 12);
 
   let closingTreasury = openingTreasury + ec.budget.overallBalance;
   let newDebt = currentDebt;
@@ -1881,6 +2261,30 @@ export function stepLivingEconomy(
       countsAsGdp: false,
     });
   }
+  if (exp.civilServants > 0) {
+    recordTransaction(ec, {
+      year: world.year,
+      kingdomId: k.id,
+      type: 'gov_payroll',
+      payer: `${k.name} Treasury`,
+      receiver: 'Civil Servants & Administrators',
+      amount: exp.civilServants,
+      explanation: `Public administration salaries credited to household income.`,
+      countsAsGdp: false,
+    });
+  }
+  if (exp.debtInterest > 0) {
+    recordTransaction(ec, {
+      year: world.year,
+      kingdomId: k.id,
+      type: 'debt_interest',
+      payer: `${k.name} Treasury`,
+      receiver: 'Domestic & Foreign Bondholders',
+      amount: exp.debtInterest,
+      explanation: `Sovereign debt interest at ${effYieldPct}% effective yield (${ec.budget.debtServicingRatioPct}% of revenue).`,
+      countsAsGdp: false,
+    });
+  }
   if (exp.militaryPayroll + exp.militaryEquipment > 0) {
     recordTransaction(ec, {
       year: world.year,
@@ -1918,29 +2322,45 @@ export function stepLivingEconomy(
     });
   }
 
-  // Currency Supply, Inflation/Deflation & Exchange Rate
+  // Currency Supply, CPI/PPI, Foreign Reserves, Inflation/Deflation & Exchange Rate
   const cur = ec.currency;
   const prevM2 = Math.max(100, cur.moneySupplyM2 - midYearCbIssuance - midYearMinted);
-  const creditExpansion = bk.creditCrunchActive ? -0.02 : 0.025 + Math.max(0, ec.gdpGrowthPct) * 0.004;
-  cur.moneySupplyM2 = Math.max(100, safeRound(cur.moneySupplyM2 * (1 + creditExpansion) + Math.max(0, ec.budget.financingIssued) * 0.35, 0));
+  const creditExpansionFrac = (bk.creditGrowthPct ?? 2.2) / 100;
+  cur.moneySupplyM2 = Math.max(100, safeRound(cur.moneySupplyM2 * (1 + creditExpansionFrac) + Math.max(0, ec.budget.financingIssued) * 0.35, 0));
   cur.moneySupplyM1 = Math.max(80, safeRound(cur.moneySupplyM2 * 0.56, 0));
   cur.baseMoney = Math.max(50, safeRound(closingTreasury + bk.reserves, 0));
   cur.velocity = safeRound(ec.gdp / Math.max(1, cur.moneySupplyM2), 2);
   cur.mintedThisYear = midYearMinted;
   cur.cbIssuanceThisYear = midYearCbIssuance;
 
+  // Foreign reserves respond to trade balance, FDI & emergency food imports
+  const prevFxReserves = safeNum(cur.foreignReserves, ec.trade.foreignAssets);
+  const famineImportDrain = opts.famine ? safeRound(realGdp * 0.04, 0) : 0;
+  cur.foreignReserves = Math.max(0, safeRound(prevFxReserves + trade.tradeBalance + trade.foreignDirectInvestmentIn * 0.4 - famineImportDrain, 0));
+  ec.trade.foreignAssets = cur.foreignReserves;
+
   // Quantity-theory anchored inflation + supply shortages + war stimulus - policy interest dampening
   const m2GrowthPct = ((cur.moneySupplyM2 - prevM2) / prevM2) * 100;
-  const excessMoney = m2GrowthPct - Math.max(-4, ec.gdpGrowthPct);
+  const excessMoney = m2GrowthPct - Math.max(-6, ec.gdpGrowthPct);
   const warStim = k.status === 'at_war' ? 2.1 : 0;
-  const shortagePush = foodShortagePct * 0.14 + energy.shortagePct * 0.06;
-  const rateDamp = (bk.policyInterestRatePct - 4.0) * 0.42;
+  const shortagePush = foodShortagePct * 0.16 + energy.shortagePct * 0.09;
+  const importPassThrough = Math.max(0, (importCostMult - 1) * 4.5);
+  const rateDamp = (bk.policyInterestRatePct - 3.0) * 0.32;
   const cbShield = bk.centralBankEstablished ? 0.72 + (100 - bk.centralBankIndependence) * 0.003 : 1.0;
-  const fiatBoost = (midYearCbIssuance / Math.max(1, ec.gdp)) * 32;
-  const rawInflation = (excessMoney * 0.65 + warStim + shortagePush + fiatBoost - rateDamp) * cbShield;
-  cur.inflationRate = clamp(safeRound(cur.inflationRate * 0.62 + rawInflation * 0.38, 1), -4.5, 45.0);
+  const fiatBoost = (midYearCbIssuance / Math.max(1, ec.gdp)) * 34;
+  const rawInflation = (1.6 + excessMoney * 0.65 + warStim + shortagePush + importPassThrough + fiatBoost - rateDamp) * cbShield;
+  cur.inflationRate = clamp(safeRound(cur.inflationRate * 0.62 + rawInflation * 0.38, 1), -6.5, 65.0);
   cur.deflationActive = cur.inflationRate < -0.5;
-  cur.purchasingPowerIndex = clamp(safeRound(cur.purchasingPowerIndex / (1 + cur.inflationRate / 100), 1), 8, 250);
+  cur.hyperinflationActive = cur.inflationRate >= 28;
+  cur.purchasingPowerIndex = clamp(safeRound(cur.purchasingPowerIndex / (1 + cur.inflationRate / 100), 1), 4, 250);
+  cur.cpi = clamp(safeRound((100 / Math.max(4, cur.purchasingPowerIndex)) * 100, 1), 40, 2500);
+  cur.ppi = clamp(
+    safeRound(cur.cpi * (1 + energy.shortagePct * 0.004 + Math.max(0, 80 - ec.infrastructureConditionPct) * 0.003 + Math.max(0, importCostMult - 1) * 0.18), 1),
+    40,
+    2800
+  );
+  // Keep nominal GDP strictly aligned with CPI * realGDP
+  ec.gdp = Math.max(450, safeRound(ec.realGdp * (cur.cpi / 100), 0));
 
   // Backing ratio for metallic/commodity regimes
   const goldStock = stock.gold ?? k.resources.gold;
@@ -1961,17 +2381,22 @@ export function stepLivingEconomy(
   }
 
   bk.policyInterestRatePct = clamp(
-    safeRound(3.0 + Math.max(0, cur.inflationRate) * 0.52 + (k.economy?.inDefault ? 4.0 : 0), 1),
+    safeRound(2.5 + Math.max(0, cur.inflationRate) * 0.52 + (k.economy?.inDefault ? 4.0 : 0), 1),
     1.0,
-    22.0
+    24.0
   );
   cur.confidenceIndex = clamp(
     safeRound(
       cur.confidenceIndex * 0.8 +
-        (65 + k.stability * 0.2 - Math.max(0, cur.inflationRate - 4) * 2.1 - (k.economy?.inDefault ? 22 : 0)) * 0.2,
+        (65 +
+          k.stability * 0.2 -
+          Math.max(0, cur.inflationRate - 4) * 2.1 -
+          (k.economy?.inDefault ? 22 : 0) -
+          (cur.foreignReserves <= 50 && trade.tradeBalance < 0 ? 12 : 0)) *
+          0.2,
       0
     ),
-    8,
+    6,
     99
   );
   cur.exchangeRate = clamp(
@@ -1979,14 +2404,16 @@ export function stepLivingEconomy(
       1.0 +
         (trade.tradeBalance / Math.max(1, ec.realGdp)) * 0.35 +
         (cur.confidenceIndex - 60) * 0.005 -
-        Math.max(0, cur.inflationRate - 3.5) * 0.02,
+        Math.max(0, cur.inflationRate - 3.5) * 0.022 -
+        (cur.foreignReserves <= 50 && trade.tradeBalance < 0 ? 0.14 : 0),
       2
     ),
-    0.15,
+    0.12,
     2.2
   );
+  cur.importCostMultiplier = safeRound(clamp(1 / Math.max(0.25, cur.exchangeRate), 0.75, 3.2), 2);
 
-  // Condition-triggered Shocks & Booms
+  // Condition-triggered Shocks, Bank Runs & Uninsured Depositor Losses
   if (cur.inflationRate >= 18) {
     cur.crisisActive = true;
     pushShock(ec, {
@@ -2006,6 +2433,59 @@ export function stepLivingEconomy(
       importance: 78,
       traumaDelta: 7,
     });
+  } else if (cur.inflationRate < 10 && !k.economy?.inDefault && !bk.creditCrunchActive) {
+    cur.crisisActive = false;
+  }
+
+  if ((bk.bankRunRiskPct >= 62 || bk.badLoanPct >= 22 || bk.bankCapital <= bk.deposits * 0.03) && bk.commercialBanksCount > 0) {
+    bk.bankFailuresThisYear = 1;
+    bk.commercialBanksCount = Math.max(1, bk.commercialBanksCount - 1);
+    const depositLoss = safeRound(bk.deposits * (bk.depositInsuranceActive ? 0.03 : 0.14), 0);
+    bk.deposits = Math.max(0, bk.deposits - depositLoss);
+    bk.reserves = safeRound(bk.deposits * clamp(bk.reserveRatioPct / 100, 0.08, 0.4), 0);
+    if (!bk.depositInsuranceActive && depositLoss > 0) {
+      // Uninsured depositors lose wealth across middle/wealthy/elite cohorts
+      for (const hhId of ['working', 'middle', 'wealthy', 'elite'] as HouseholdClassId[]) {
+        const share = hhId === 'working' ? 0.2 : hhId === 'middle' ? 0.35 : hhId === 'wealthy' ? 0.25 : 0.2;
+        const loss = safeRound(depositLoss * share, 0);
+        ec.households[hhId].depositLossThisYear = loss;
+        ec.households[hhId].wealthStock = Math.max(0, ec.households[hhId].wealthStock - loss);
+      }
+      recordTransaction(ec, {
+        year: world.year,
+        kingdomId: k.id,
+        type: 'deposit_loss',
+        payer: 'Insolvent Commercial Bank',
+        receiver: 'Uninsured Depositors (Write-down)',
+        amount: depositLoss,
+        explanation: `Bank run wiped out ${depositLoss.toLocaleString()} ${ec.currency.code} in uninsured household savings.`,
+        countsAsGdp: false,
+      });
+    } else if (bk.depositInsuranceActive && closingTreasury > depositLoss * 0.5) {
+      const bailout = Math.min(closingTreasury, safeRound(depositLoss * 0.5, 0));
+      // Bailout already bounded inside closingTreasury so cash reconciliation stays exact if logged cleanly
+      bk.bailoutCostThisYear = bailout;
+      bk.bankCapital = (bk.bankCapital ?? 0) + bailout;
+      ec.budget.financingIssued -= bailout;
+      closingTreasury -= bailout;
+      recordTransaction(ec, {
+        year: world.year,
+        kingdomId: k.id,
+        type: 'bank_bailout',
+        payer: `${k.name} Treasury`,
+        receiver: 'Banking System Stabilization Fund',
+        amount: bailout,
+        explanation: `Treasury recapitalized insured banks with ${bailout.toLocaleString()} ${ec.currency.code}.`,
+        countsAsGdp: false,
+      });
+    }
+    pushShock(ec, {
+      year: world.year,
+      kind: 'banking_crisis',
+      title: `Banking Panic of ${world.year}`,
+      severity: 'major',
+      effectSummary: `NPLs hit ${bk.badLoanPct}%, triggering bank liquidation and ${depositLoss.toLocaleString()} in deposit losses.`,
+    });
   } else if (ec.history.length >= 3 && ec.gdpGrowthPct >= 6.5 && !opts.famine) {
     pushShock(ec, {
       year: world.year,
@@ -2014,25 +2494,37 @@ export function stepLivingEconomy(
       severity: 'minor',
       effectSummary: 'Strong output lifted wages, tax receipts, and business investment.',
     });
-  } else if (bk.bankRunRiskPct >= 68 && bk.commercialBanksCount > 0) {
-    bk.bankFailuresThisYear = 1;
-    bk.commercialBanksCount = Math.max(1, bk.commercialBanksCount - 1);
-    pushShock(ec, {
-      year: world.year,
-      kind: 'bank_run',
-      title: `Banking Panic of ${world.year}`,
-      severity: 'major',
-      effectSummary: 'Depositor withdrawals forced bank liquidation and tightened credit.',
-    });
   } else if (ec.history.length >= 3 && ec.gdpGrowthPct <= -5.5) {
     pushShock(ec, {
       year: world.year,
       kind: 'recession',
       title: `Economic Contraction (${ec.gdpGrowthPct}%)`,
       severity: 'major',
-      effectSummary: 'Falling production raised unemployment and depressed tax revenue.',
+      effectSummary: `Falling production raised unemployment to ${labor.unemploymentRate}% and depressed tax revenue.`,
     });
   }
+
+  // Build plain-English diagnostic summary explaining the primary driver(s) right now
+  const diagParts: string[] = [];
+  if (cur.hyperinflationActive) diagParts.push(`Hyperinflation (${cur.inflationRate}%) eroding purchasing power`);
+  else if (cur.inflationRate >= 10) diagParts.push(`Elevated inflation (${cur.inflationRate}%) squeezing households`);
+  if (ec.budget.debtServicingRatioPct >= 22) diagParts.push(`Debt service absorbing ${ec.budget.debtServicingRatioPct}% of revenue`);
+  if (ec.budget.arrearsAccumulated > 0) diagParts.push(`Unpaid treasury arrears (${ec.budget.arrearsAccumulated.toLocaleString()} ${cur.code}) degrading morale & infrastructure`);
+  if (totalBankruptcies > 0) diagParts.push(`${totalBankruptcies} business failure(s) pushing unemployment to ${labor.unemploymentRate}%`);
+  if (bk.bankFailuresThisYear > 0) diagParts.push(`Banking panic (NPL ${bk.badLoanPct}%) tightening credit`);
+  else if (bk.creditCrunchActive) diagParts.push(`Credit crunch (NPL ${bk.badLoanPct}%) constraining investment`);
+  if (foodShortagePct >= 10) diagParts.push(`Food shortage (${foodShortagePct}%) lifting CPI & poverty`);
+  if (energy.shortagePct >= 12) diagParts.push(`Energy deficit (${energy.shortagePct}%) raising producer costs`);
+  if (diagParts.length === 0) {
+    diagParts.push(
+      ec.gdpGrowthPct >= 2
+        ? `Healthy expansion (+${ec.gdpGrowthPct}% real GDP) with balanced finances`
+        : ec.gdpGrowthPct <= -2
+        ? `Output contraction (${ec.gdpGrowthPct}% real GDP) weighing on taxes & jobs`
+        : `Steady economic conditions (CPI ${cur.cpi}, unemployment ${labor.unemploymentRate}%)`
+    );
+  }
+  ec.diagnosticSummary = diagParts.slice(0, 3).join(' · ');
 
   // Keep activeShocks recent
   ec.activeShocks = ec.activeShocks.filter((s) => world.year - s.year <= 12);
@@ -2102,10 +2594,11 @@ export function stepLivingEconomy(
   // Run automated accounting audit
   verifyAccountingInvariants(k, world.year, openingTreasury, k.treasury);
 
-  // Append bounded history snapshot for charts
+  // Append bounded history snapshot for charts & 100-year stress audits
   const pt: EconomicHistoryPoint = {
     year: world.year,
     gdp: ec.gdp,
+    realGdp: ec.realGdp,
     gdpPerCapita: ec.gdpPerCapita,
     realGrowthPct: ec.gdpGrowthPct,
     inflationRate: cur.inflationRate,
@@ -2118,6 +2611,14 @@ export function stepLivingEconomy(
     exchangeRate: cur.exchangeRate,
     gini: ec.giniCoefficient,
     povertyPct: ec.povertyRatePct,
+    avgWage: labor.averageWage,
+    purchasingPower: cur.purchasingPowerIndex,
+    businessFailures: totalBankruptcies,
+    bankCapital: bk.bankCapital,
+    nplPct: bk.badLoanPct,
+    foodPrice: ec.commodities.food.price,
+    militaryMorale: k.military.morale,
+    stability: k.stability,
   };
   const lastHist = ec.history[ec.history.length - 1];
   if (lastHist && lastHist.year === world.year) {

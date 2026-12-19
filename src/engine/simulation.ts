@@ -733,12 +733,39 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
     const netDelta = netTreasuryDelta;
     k.lastTreasuryDelta = netDelta;
 
-    // If treasury empty with unpaid deficit, morale & stability drop
-    if (k.treasury === 0 && (netDelta < 0 || (k.economyV2?.budget.arrearsAccumulated ?? 0) > 0)) {
-      k.military.morale = Math.max(25, k.military.morale - 4);
-      k.stability = Math.max(10, k.stability - 2);
-    } else {
+    // Economic cascade into military morale, desertion & coup risk
+    const ecNow = k.economyV2;
+    const unpaidArrears = ecNow?.budget.arrearsAccumulated ?? 0;
+    const debtCrisisNow = Boolean(k.economy?.inDefault) || (ecNow?.budget.debtToGdpPct ?? 0) >= 120;
+    const bankPanicNow = (ecNow?.banking.bankFailuresThisYear ?? 0) > 0;
+    const hyperinflNow = Boolean(ecNow?.currency.hyperinflationActive);
+
+    if (k.treasury === 0 && (netDelta < 0 || unpaidArrears > 0)) {
+      k.military.morale = Math.max(15, k.military.morale - (unpaidArrears > 0 ? 6 : 4));
+      k.stability = Math.max(6, k.stability - (unpaidArrears > 0 ? 3 : 2));
+      // Unpaid soldiers desert when payroll arrears persist
+      if (unpaidArrears > 0 && k.military.infantry > 800) {
+        const desertFrac = Math.min(0.14, 0.04 + Math.max(0, 45 - k.military.morale) * 0.002);
+        k.military.infantry = Math.max(600, Math.round(k.military.infantry * (1 - desertFrac)));
+        k.military.cavalry = Math.max(100, Math.round(k.military.cavalry * (1 - desertFrac)));
+      }
+    } else if (k.military.morale < 100) {
       k.military.morale = Math.min(100, k.military.morale + 1);
+    }
+
+    // Military coup pressure if both stability and morale collapse under sustained fiscal crisis
+    if (k.stability < 20 && k.military.morale < 35 && unpaidArrears > 0 && rng.chance(0.12)) {
+      k.ruler.legitimacy = Math.max(15, k.ruler.legitimacy - 15);
+      k.stability = Math.max(5, k.stability - 4);
+      addChronicle(world, {
+        year: world.year,
+        type: 'rebellion',
+        title: `Mutiny & Coup Plot in ${k.name}`,
+        description: `Unpaid garrisons and economic ruin eroded loyalty to ${k.ruler.title} ${k.ruler.name}, sparking open barracks unrest.`,
+        location: k.capitalName,
+        kingdomIds: [k.id],
+        consequence: `Legitimacy dropped to ${k.ruler.legitimacy}%; military morale at ${k.military.morale}%.`,
+      });
     }
 
     // Peacetime demobilization & manpower ceiling enforcement
@@ -777,20 +804,37 @@ export function stepSimulation(inputWorld: WorldState): WorldState {
       t.population = Math.max(4_000, Math.round(t.population * popFactor));
     }
 
-    // Happiness & Stability
+    // Happiness & Stability driven by affordability, employment, poverty, inflation, banking & security
     const taxPenalty = Math.max(0, k.taxRate - 18) * 1.25;
+    const econUnempPenalty = Math.max(0, (ecNow?.labor.unemploymentRate ?? 8) - 10) * 0.7;
+    const econPovertyPenalty = Math.max(0, (ecNow?.povertyRatePct ?? 20) - 22) * 0.38;
+    const econInflPenalty = Math.max(0, (ecNow?.currency.inflationRate ?? 2) - 5) * 0.85;
+    const econBankPenalty = bankPanicNow ? 9 : 0;
     const happinessTarget = Math.max(
-      10,
+      8,
       Math.min(
         98,
-        74 - taxPenalty - (famine ? 24 : 0) - (k.status === 'at_war' ? 7 : 0) - Math.round(unrestPressure * 0.5) + (blessed ? 14 : 0) - (cursed ? 18 : 0)
+        74 -
+          taxPenalty -
+          econUnempPenalty -
+          econPovertyPenalty -
+          econInflPenalty -
+          econBankPenalty -
+          (famine ? 24 : 0) -
+          (k.status === 'at_war' ? 7 : 0) -
+          Math.round(unrestPressure * 0.5) +
+          (blessed ? 14 : 0) -
+          (cursed ? 18 : 0)
       )
     );
     k.happiness = Math.round(k.happiness * 0.75 + happinessTarget * 0.25);
 
     const stabilityDelta =
-      (k.happiness >= 65 ? 1 : k.happiness < 40 ? -3 : 0) +
+      (k.happiness >= 65 ? 1 : k.happiness < 40 ? -3 : k.happiness < 28 ? -5 : 0) +
       (famine ? -4 : 0) +
+      (debtCrisisNow ? -2 : 0) +
+      (bankPanicNow ? -3 : 0) +
+      (hyperinflNow ? -4 : 0) +
       (k.treasury > 500 ? 1 : -1) -
       (cursed ? 3 : 0);
     k.stability = Math.max(5, Math.min(100, k.stability + stabilityDelta));
