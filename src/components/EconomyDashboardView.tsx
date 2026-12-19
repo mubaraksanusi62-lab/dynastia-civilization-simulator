@@ -758,7 +758,7 @@ export const EconomyDashboardView: React.FC<EconomyDashboardViewProps> = ({
             <div className="flex flex-wrap justify-between items-center gap-2 mb-2">
               <h2 className="font-headline text-base font-semibold text-primary">Business Sectors (12)</h2>
               <span className="text-xs font-mono text-on-surface-variant">
-                Avg Wage: {ec.labor.averageWage.toFixed(2)} · Arrears: {ec.labor.unpaidWagesBacklog.toLocaleString()}
+                Avg Wage: {ec.labor.averageWage.toFixed(3)} · Arrears: {ec.labor.unpaidWagesBacklog.toLocaleString()}
                 {ec.labor.strikeActive ? ' · STRIKE ACTIVE' : ''}
               </span>
             </div>
@@ -823,7 +823,7 @@ export const EconomyDashboardView: React.FC<EconomyDashboardViewProps> = ({
                   return (
                     <div key={id} className="flex justify-between border-b border-outline-variant/30 pb-0.5">
                       <span className="font-body text-on-surface-variant">{o.label}</span>
-                      <span>{o.employed.toLocaleString()} · {o.wageAnnual.toFixed(1)}</span>
+                      <span>{o.employed.toLocaleString()} · {o.wageAnnual.toFixed(3)}</span>
                     </div>
                   );
                 })}

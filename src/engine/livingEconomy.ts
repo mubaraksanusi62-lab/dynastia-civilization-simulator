@@ -213,7 +213,7 @@ function createInitialOccupations(pop: number, k: Kingdom, avgWage: number): Rec
       workforce: count,
       employed: id === 'unemployed' ? 0 : Math.round(count * 0.95),
       demand: id === 'unemployed' ? 0 : count,
-      wageAnnual: id === 'unemployed' ? 0 : safeRound(avgWage * meta.mult, 2),
+      wageAnnual: id === 'unemployed' ? 0 : safeRound(avgWage * meta.mult, 4),
       skillTier: meta.skill,
     };
   }
@@ -446,7 +446,7 @@ export function initializeLivingEconomy(
   const moneySupplyM2 = safeRound(moneySupplyM1 * bankMultiplier, 0);
   const initialDeposits = Math.max(0, moneySupplyM2 - baseMoney);
   const initialLoans = bankingStage === 'moneylenders' ? safeRound(initialDeposits * 0.3, 0) : safeRound(initialDeposits * 0.58, 0);
-  const initialAvgWage = Math.max(0.08, safeRound((gdp * 0.42) / Math.max(1000, k.population * 0.5), 2));
+  const initialAvgWage = Math.max(0.08, safeRound((gdp * 0.42) / Math.max(1000, k.population * 0.5), 4));
 
   const backingMetalValue = regime === 'gold_backed' ? goldRes * 40 : regime === 'silver_backed' ? silverRes * 24 : regime === 'mixed_reserve' ? goldRes * 32 + silverRes * 18 : k.food * 2;
   const backingRatio =
@@ -494,7 +494,7 @@ export function initializeLivingEconomy(
     unemployedCount,
     unemploymentRate: initialUnempPct,
     averageWage: initialAvgWage,
-    minimumWage: safeRound(initialAvgWage * 0.55, 2),
+    minimumWage: safeRound(initialAvgWage * 0.55, 4),
     wageGrowthPct: 1.2,
     unpaidWagesBacklog: 0,
     strikeActive: Boolean(k.society?.activeStrike),
@@ -599,7 +599,7 @@ export function initializeLivingEconomy(
     housingStock,
     housingDemand,
     shortagePct: 0,
-    avgRentAnnual: safeRound(initialAvgWage * 0.22 * 4.5, 0),
+    avgRentAnnual: safeRound(initialAvgWage * 0.22 * 4.5, 2),
     propertyPriceIndex: 100,
     overcrowdingPct: clamp(Math.round(k.urbanization * 0.35), 4, 55),
     homeownershipRatePct: clamp(68 - Math.round(k.urbanization * 0.4), 22, 85),
@@ -1308,12 +1308,12 @@ export function stepLivingEconomy(
     safeRound(
       labor.averageWage * (1 + clamp(ec.currency.inflationRate * 0.006, -0.02, 0.08)) *
         (labor.unemploymentRate < 5 ? 1.02 : labor.unemploymentRate > 14 ? 0.98 : 1.0),
-      2
+      4
     )
   );
-  labor.wageGrowthPct = safeRound(((wageTarget - labor.averageWage) / Math.max(0.01, labor.averageWage)) * 100, 1);
+  labor.wageGrowthPct = safeRound(((wageTarget - labor.averageWage) / Math.max(0.001, labor.averageWage)) * 100, 1);
   labor.averageWage = wageTarget;
-  labor.minimumWage = safeRound(labor.averageWage * 0.55, 2);
+  labor.minimumWage = safeRound(labor.averageWage * 0.55, 4);
   labor.unionStrength = clamp(
     safeRound(labor.unionStrength + (k.infrastructure.factories > 0 ? 1 : 0) - (k.government === 'Dictatorship' ? 2 : 0), 0),
     5,
@@ -1342,7 +1342,7 @@ export function stepLivingEconomy(
       occ.workforce = actualTroops;
       occ.employed = actualTroops;
       occ.demand = actualTroops;
-      occ.wageAnnual = safeRound(labor.averageWage * 1.0, 2);
+      occ.wageAnnual = safeRound(labor.averageWage * 1.0, 4);
       continue;
     }
     const baseRatio = Math.max(0.002, occ.workforce / prevTotalWf);
@@ -1350,7 +1350,7 @@ export function stepLivingEconomy(
     occ.demand = Math.max(50, Math.round(occ.workforce * (0.95 + (k.infrastructure.factories > 0 && id === 'factory_workers' ? 0.12 : 0))));
     occ.employed = Math.min(occ.workforce, Math.round(occ.demand * empBasePct));
     const skillMult = occ.skillTier === 3 ? 1.65 : occ.skillTier === 2 ? 1.15 : 0.8;
-    occ.wageAnnual = safeRound(labor.averageWage * skillMult, 2);
+    occ.wageAnnual = safeRound(labor.averageWage * skillMult, 4);
   }
 
   // --- 6. Interconnected Production Chains & Business Sectors ---
@@ -1600,7 +1600,7 @@ export function stepLivingEconomy(
       ? 0
       : clamp(safeRound(((hhDemand - ec.housing.housingStock) / Math.max(1, hhDemand)) * 100, 1), 0, 65);
   ec.housing.overcrowdingPct = clamp(safeRound(ec.housing.shortagePct * 1.1 + k.urbanization * 0.28, 0), 5, 85);
-  ec.housing.avgRentAnnual = safeRound(labor.averageWage * (0.2 + ec.housing.shortagePct * 0.006) * 4.5, 0);
+  ec.housing.avgRentAnnual = safeRound(labor.averageWage * (0.2 + ec.housing.shortagePct * 0.006) * 4.5, 2);
   ec.housing.propertyPriceIndex = clamp(
     safeRound(ec.housing.propertyPriceIndex * (1 + (ec.currency.inflationRate + ec.housing.shortagePct * 0.15) / 140), 1),
     55,
