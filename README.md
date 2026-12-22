@@ -1,3 +1,8 @@
+Open Source License
+
+DYNASTIA is an open-source project licensed under the "MIT License" (LICENSE).
+
+You are free to use, copy, modify, distribute, and sell copies of the software, subject to the terms of the MIT License.
 # DYNASTIA — Living AI Civilization Simulator
 
 DYNASTIA is a playable grand-strategy civilization simulator where autonomous kingdoms develop living economies, evolve through demographic transitions, remember centuries of history, negotiate treaties, wage siege warfare, advance through historical ages, and respond to autonomous AI rulers — while you observe and intervene from **God Mode**.
