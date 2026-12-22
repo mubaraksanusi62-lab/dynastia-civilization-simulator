@@ -1,161 +1,168 @@
+DYNASTIA — Living AI Civilization Simulator
+
+An open-source, AI-driven grand-strategy civilization simulator.
+
+DYNASTIA is a playable civilization simulator where autonomous kingdoms develop living economies, evolve through demographic transitions, remember centuries of history, negotiate treaties, wage siege warfare, advance through historical ages, and respond to autonomous AI rulers — while you observe and intervene through God Mode.
+
 Open Source License
 
-DYNASTIA is an open-source project licensed under the "MIT License" (LICENSE).
+DYNASTIA is licensed under the "MIT License" (LICENSE).
 
-You are free to use, copy, modify, distribute, and sell copies of the software, subject to the terms of the MIT License.
-# DYNASTIA — Living AI Civilization Simulator
+You are free to use, copy, modify, merge, publish, distribute, sublicense, and sell copies of the software, subject to the conditions of the MIT License.
 
-DYNASTIA is a playable grand-strategy civilization simulator where autonomous kingdoms develop living economies, evolve through demographic transitions, remember centuries of history, negotiate treaties, wage siege warfare, advance through historical ages, and respond to autonomous AI rulers — while you observe and intervene from **God Mode**.
+Project Status
 
-> **Status & Licensing Notice:** This repository does not yet include a `LICENSE` file. All rights remain reserved by the repository owner until an open-source license is formally chosen and added.
+DYNASTIA is an actively developed open-source project. Contributions, improvements, bug reports, and ideas are welcome.
 
-## Screenshots
+Screenshots
 
-> *Screenshot placeholders — add PNG captures under `docs/screenshots/` before publishing.*
+Screenshots will be added under "docs/screenshots/".
 
-| World Map & Realm Inspector | Living Economy Dashboard |
-| --- | --- |
-| `![World Map](docs/screenshots/world-map.png)` | `![Living Economy](docs/screenshots/economy.png)` |
+World Map & Realm Inspector| Living Economy Dashboard
+"World Map" (docs/screenshots/world-map.png)| "Living Economy" (docs/screenshots/economy.png)
 
-| Population & Demographics | Historical Memory & AI Council |
-| --- | --- |
-| `![Demographics](docs/screenshots/demographics.png)` | `![Historical Memory](docs/screenshots/memory.png)` |
+Population & Demographics| Historical Memory & AI Council
+"Demographics" (docs/screenshots/demographics.png)| "Historical Memory" (docs/screenshots/memory.png)
 
-## Major Features
+Major Features
 
-- **Autonomous Living World**: Procedural deterministic world generation (`SeededRNG`) with customizable map size, climate, terrain, resources, kingdom count (2–16), starting era, and per-kingdom AI providers.
-- **Living Economy Engine**: Double-entry treasury accounting, currencies (metallic & fiat), banking and sovereign debt/defaults, households, labor markets, commodity supply/demand, trade routes, taxation, inflation, construction projects, and genuine economic collapse & recovery.
-- **Demographic Simulation Engine**: Six Markov-aged cohorts (`0–4` through `65+`), demographic transition fertility, emergent life expectancy, infant/maternal mortality, urbanization, province-level urban/rural splits, internal/voluntary/refugee/return migration, war casualties, missing-generation scars, and deterministic civic policies.
-- **Dynastic Memory Engine**: National, diplomatic, dynastic, and cultural memory layers tracking wars, betrayals, treaties, famines, annexations, and succession across centuries. Memories survive saves, reloads, and kingdom collapse, and inform AI strategic recall.
-- **Diplomacy, Warfare & Politics**: Bilateral relations, alliances, trade pacts, rivalries, rebellions, secessions, siege warfare, granular military units, logistics, readiness, 16+ government systems, and institutional checks.
-- **Technology & Public Health**: 34 sub-eras, 20 research disciplines with education-driven diffusion, 13 medical stages, sanitation, and infectious outbreak modeling.
-- **AI Council & Multi-Provider Failover**: Per-kingdom autonomous rulers powered by **OpenRouter**, **NVIDIA NIM**, **Grok (xAI)**, or **GLM-5 (Z.ai)**, backed by rate limiting, circuit breakers, response caching, and automatic fallback to a deterministic local heuristic strategy engine.
-- **God Mode & World Chronicle**: Bless or curse realms, grant gold/food, spark wars or broker peace, unleash disasters, redraw borders, edit dynasties, create/destroy kingdoms, and inspect the live historical chronicle.
-- **Offline-Ready PWA & Saves**: Automatic browser `localStorage` autosaves plus optional Google Sign-In and partitioned **Cloud Firestore** saves protected by `firestore.rules`.
+- Autonomous Living World: Procedural deterministic world generation using "SeededRNG", with customizable map size, climate, terrain, resources, kingdom count (2–16), starting era, and per-kingdom AI providers.
+- Living Economy Engine: Double-entry treasury accounting, metallic and fiat currencies, banking, sovereign debt and defaults, households, labor markets, commodity supply and demand, trade routes, taxation, inflation, construction projects, and economic collapse and recovery.
+- Demographic Simulation Engine: Six Markov-aged cohorts ("0–4" through "65+"), demographic transition fertility, emergent life expectancy, infant and maternal mortality, urbanization, province-level urban/rural splits, internal and refugee migration, war casualties, missing-generation scars, and civic policies.
+- Dynastic Memory Engine: National, diplomatic, dynastic, and cultural memory layers tracking wars, betrayals, treaties, famines, annexations, and succession across centuries. Memories survive saves, reloads, and kingdom collapse, informing AI strategic decisions.
+- Diplomacy, Warfare & Politics: Bilateral relations, alliances, trade pacts, rivalries, rebellions, secessions, siege warfare, granular military units, logistics, readiness, 16+ government systems, and institutional checks.
+- Technology & Public Health: 34 sub-eras, 20 research disciplines with education-driven diffusion, 13 medical stages, sanitation, and infectious outbreak modeling.
+- AI Council & Multi-Provider Failover: Per-kingdom autonomous rulers powered by OpenRouter, NVIDIA NIM, Grok (xAI), or GLM-5 (Z.ai), with rate limiting, circuit breakers, response caching, and automatic fallback to a deterministic local heuristic strategy engine.
+- God Mode & World Chronicle: Bless or curse realms, grant gold and food, spark wars or broker peace, unleash disasters, redraw borders, edit dynasties, create or destroy kingdoms, and inspect the historical chronicle.
+- Offline-Ready PWA & Saves: Browser "localStorage" autosaves plus optional Google Sign-In and partitioned Cloud Firestore saves protected by "firestore.rules".
 
-## Technology Stack
+Technology Stack
 
-- **Frontend**: React 19, TypeScript, Tailwind CSS v4, Vite 8, `vite-plugin-pwa`, custom SVG cartography & heraldry
-- **Simulation Engine**: Pure, deterministic TypeScript modules under `src/engine/` tested with Node's built-in `node:test` runner via `tsx`
-- **Backend Server**: Express 4 (`server.ts`) hosting Vite middleware in development, static `dist/` in production, and server-side AI proxy routes (`/api/*`)
-- **Cloud Persistence (Optional)**: Firebase Authentication (Google Sign-In) and Cloud Firestore with strict ownership-enforced `firestore.rules`
+- Frontend: React 19, TypeScript, Tailwind CSS v4, Vite 8, "vite-plugin-pwa", custom SVG cartography and heraldry.
+- Simulation Engine: Pure, deterministic TypeScript modules under "src/engine/", tested with Node's built-in "node:test" runner via "tsx".
+- Backend Server: Express 4 ("server.ts") hosting Vite middleware in development and static "dist/" assets in production, with server-side AI proxy routes.
+- Cloud Persistence (Optional): Firebase Authentication (Google Sign-In) and Cloud Firestore with ownership-enforced security rules.
 
-## Project Structure
+Project Structure
 
-```text
-├── server.ts                  # Express server, security headers, rate limiting, /api/* routes
+├── server.ts
 ├── src/
-│   ├── components/            # React views (Map, Economy, Demographics, Diplomacy, Military, etc.)
-│   ├── engine/                # Pure TypeScript simulation engines & *.test.ts suites
-│   ├── hooks/                 # Online status & PWA install hooks
-│   ├── server/aiGateway.ts    # Server-only AI provider registry, caching & circuit breakers
-│   └── services/              # AI client, Firebase bootstrap & local/cloud world persistence
-├── public/                    # Static icons & PWA assets
-├── firestore.rules            # Firestore security rules (owner-isolated, default-deny)
-├── security_spec.md           # Firestore data invariants & adversarial test matrix
-├── firebase-applet-config.json# Public Firebase Web client identifiers (no private secrets)
-└── .env.example               # Template for server-side environment variables
-```
+│   ├── components/       # React views and interfaces
+│   ├── engine/           # Simulation engines and tests
+│   ├── hooks/            # Online status and PWA hooks
+│   ├── server/           # Server-side AI gateway
+│   └── services/         # AI, Firebase and persistence services
+├── public/               # Static icons and PWA assets
+├── firestore.rules       # Firestore security rules
+├── security_spec.md      # Firestore security documentation
+├── firebase-applet-config.json
+└── .env.example          # Environment variable template
 
-## Installation & Local Development
+Installation & Local Development
 
-### Prerequisites
+Prerequisites
 
-- **Node.js** `>= 22` (required for native TypeScript stripping in `npm start` and `node:test`)
-- **Bun** `>= 1.2` (recommended, matches `bun.lock`) or **npm** `>= 10`
+- Node.js 22 or later.
+- Bun 1.2 or later (recommended), or npm 10 or later.
 
-### Setup
+Setup
 
-1. Clone the repository and install dependencies:
-   ```bash
-   bun install
-   # or: npm install
-   ```
+Clone the repository and install dependencies:
 
-2. Create your local environment file from the template:
-   ```bash
-   cp .env.example .env
-   ```
-   All AI provider keys are optional. You can run DYNASTIA immediately with zero API keys using the built-in local strategy engine.
+git clone https://github.com/mubaraksanusi62-lab/dynastia-civilization-simulator.git
+cd dynastia-civilization-simulator
+bun install
 
-3. Start the full-stack development server (Express + Vite on port `3000`):
-   ```bash
-   npm run dev
-   ```
+Alternatively:
 
-4. Open `http://localhost:3000` in your browser.
+npm install
 
-## Environment Variables
+Create your local environment file:
 
-Configure these in `.env` (for local dev) or your hosting provider's secrets manager (never commit `.env`):
+cp .env.example .env
 
-| Variable | Required | Description |
-| --- | --- | --- |
-| `OPENROUTER_API_KEY` | Optional | Server-side key for OpenRouter models (e.g., Qwen, DeepSeek, Llama, Claude). |
-| `NVIDIA_API_KEY` | Optional | Server-side key for NVIDIA NIM (`integrate.api.nvidia.com`). |
-| `XAI_API_KEY` | Optional | Server-side key for xAI Grok (`api.x.ai`). |
-| `ZAI_API_KEY` | Optional | Server-side key for Z.ai GLM-5 (`api.z.ai`). |
-| `APP_URL` | Optional | Public base URL where the app is hosted (default `http://localhost:3000`). |
-| `PORT` | Optional | HTTP server listen port (default `3000`). |
-| `NODE_ENV` | Optional | Set to `production` to serve built `dist/` assets instead of Vite dev middleware. |
-| `TRUST_PROXY` | Optional | Trusted reverse-proxy hop count for rate limiting (default `1`, or `true` on managed PaaS). |
-| `DISABLE_HMR` | Optional | Set to `true` to disable Vite HMR and file watching. |
+All AI provider keys are optional. DYNASTIA can run without API keys using its built-in local strategy engine.
 
-All AI provider keys are read **exclusively on the server** (`src/server/aiGateway.ts`) and are never bundled into or exposed to the browser.
+Start the development server:
 
-### AI Provider Fallback Behaviour
+npm run dev
 
-For each AI ruler decision, DYNASTIA follows a resilient failover chain:
+Open "http://localhost:3000" in your browser.
 
-1. **Primary Provider & Model** configured for that kingdom (OpenRouter, NVIDIA NIM, Grok, or GLM-5).
-2. **Secondary Failover Provider** configured in **Settings & API** or on the kingdom.
-3. **Local Heuristic Strategy Engine** (`dynastia-heuristic-v1`) — deterministic, offline-ready strategic AI that ensures kingdoms never freeze when APIs are unconfigured, rate-limited, or offline.
-4. **Last-Valid-Policy Continuity** if a transient validation error occurs.
+Environment Variables
 
-Provider outages automatically open a temporary circuit breaker (30–60s) and errors redact `Bearer` tokens and key patterns before returning to the UI.
+Configure these in ".env" for local development or in your hosting provider's secrets manager. Never commit ".env".
 
-## Firebase Configuration & Cloud Saves
+Variable| Required| Description
+"OPENROUTER_API_KEY"| Optional| Server-side OpenRouter API key.
+"NVIDIA_API_KEY"| Optional| Server-side NVIDIA NIM API key.
+"XAI_API_KEY"| Optional| Server-side xAI Grok API key.
+"ZAI_API_KEY"| Optional| Server-side Z.ai GLM API key.
+"APP_URL"| Optional| Public application URL.
+"PORT"| Optional| Server port. Defaults to "3000".
+"NODE_ENV"| Optional| Set to "production" for production mode.
+"TRUST_PROXY"| Optional| Number of trusted reverse-proxy hops.
+"DISABLE_HMR"| Optional| Set to "true" to disable Vite hot-module replacement.
 
-DYNASTIA works offline out of the box using browser `localStorage` autosaves. Optional Google Sign-In and Cloud Firestore saves are configured via `firebase-applet-config.json`.
+AI provider keys are read exclusively on the server through "src/server/aiGateway.ts". They are not intended to be bundled into or exposed to the browser.
 
-- **Public vs. Private:** Firebase Web configuration fields (`apiKey`, `authDomain`, `projectId`, `appId`, `messagingSenderId`, `storageBucket`, `firestoreDatabaseId`, `oAuthClientId`) are public client identifiers designed to be shipped to browsers — **not** server secrets or service-account credentials. Actual data access is enforced by `firestore.rules` (default-deny, verified email required, strict `ownerId` isolation).
-- **Self-Hosting on Your Own Firebase Project:** Replace `firebase-applet-config.json` with your own Firebase Web App config, enable Google Auth and Firestore, and deploy `firestore.rules`. Restrict your Firebase Web API key by HTTP referrer in Google Cloud Console and add your hosting domain under Firebase Authentication → Authorized Domains.
+AI Provider Fallback Behaviour
 
-## Available Scripts
+For each AI ruler decision, DYNASTIA follows this fallback sequence:
 
-| Command | Description |
-| --- | --- |
-| `npm run dev` | Start Express + Vite development server on port `3000`. |
-| `npm run build` | Build the production frontend and PWA bundle into `dist/`. |
-| `npm start` | Run the server (`node server.ts`); pair with `NODE_ENV=production` to serve `dist/`. |
-| `npm run lint` | Run TypeScript type checking (`tsc --noEmit`). |
-| `npm run check:rules` | Lint `firestore.rules` using `@firebase/eslint-plugin-security-rules`. |
-| `npm test` | Run all simulation, economy, evolution, stress, and demographic unit tests. |
-| `npm run check` | Run lint, Firestore rules check, unit tests, and production build. |
-| `npm run clean` | Remove generated `dist/`, `dev-dist/`, and `server.js` artifacts. |
+1. Primary provider and model configured for the kingdom.
+2. Secondary failover provider configured in Settings & API or on the kingdom.
+3. Local Heuristic Strategy Engine ("dynastia-heuristic-v1"), providing deterministic offline-ready decisions.
+4. Last-valid-policy continuity when transient validation errors occur.
 
-## Production Deployment
+Provider outages can trigger temporary circuit breakers, while error handling redacts common credential patterns.
 
-1. Build the static frontend bundle:
-   ```bash
-   npm run build
-   ```
-2. Start the production server on Node.js 22+ with any optional AI provider keys set in the runtime environment:
-   ```bash
-   NODE_ENV=production PORT=3000 node server.ts
-   ```
-3. Verify server health:
-   ```bash
-   curl http://localhost:3000/api/health
-   ```
-4. If deploying behind a reverse proxy (nginx, Caddy, Cloud Run, Fly.io, etc.), set `TRUST_PROXY` appropriately (default `1` hop) and `APP_URL` to your public HTTPS URL.
+Firebase Configuration & Cloud Saves
 
-## Contributing & Security
+DYNASTIA works offline using browser "localStorage" autosaves. Optional Google Sign-In and Cloud Firestore saves use "firebase-applet-config.json".
 
-- Please read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, coding guidelines, testing requirements, and pull request conventions.
-- Please read [SECURITY.md](SECURITY.md) before reporting vulnerabilities. **Never include API keys, tokens, or personal credentials in issues or pull requests.**
-- Firestore security invariants are documented in [security_spec.md](security_spec.md).
+Firebase Web configuration contains public client identifiers, not service-account credentials or private server secrets. Firestore access is governed by "firestore.rules", including ownership isolation and authentication requirements.
 
-## License
+For self-hosting, configure your own Firebase project, enable Google Authentication and Cloud Firestore, deploy the security rules, restrict your Firebase API key by HTTP referrer, and configure authorized authentication domains.
 
-**Pending owner decision.** No `LICENSE` file has been selected or included yet. If you plan to fork, redistribute, or contribute code, please wait for the repository owner to publish an official license.
+Available Scripts
+
+Command| Description
+"npm run dev"| Start the development server.
+"npm run build"| Build the production frontend and PWA bundle.
+"npm start"| Start the application server.
+"npm run lint"| Run TypeScript checks.
+"npm run check:rules"| Check Firestore security rules.
+"npm test"| Run automated tests.
+"npm run check"| Run the complete project verification suite.
+"npm run clean"| Remove generated build artifacts.
+
+Production Deployment
+
+Build the application:
+
+npm run build
+
+Start the production server:
+
+NODE_ENV=production PORT=3000 node server.ts
+
+Check the server health endpoint:
+
+curl http://localhost:3000/api/health
+
+When deploying behind a reverse proxy, configure "TRUST_PROXY" appropriately and set "APP_URL" to the public HTTPS address.
+
+Contributing
+
+Contributions are welcome.
+
+Please read "CONTRIBUTING.md" (CONTRIBUTING.md) for development setup, coding guidelines, testing requirements, and pull request conventions.
+
+Security
+
+Please read "SECURITY.md" (SECURITY.md) before reporting vulnerabilities.
+
+Never include API keys, tokens, passwords, or personal credentials in public issues or pull requests.
+
+Firestore security invariants are documented in "security_spec.md" (security_spec.md).
