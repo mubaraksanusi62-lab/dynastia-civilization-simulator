@@ -269,7 +269,11 @@ function classifyHttpFailure(status: number, bodyText: string): {
   summary: string;
 } {
   const lower = bodyText.toLowerCase();
-  const safeSnippet = bodyText.replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]').slice(0, 140);
+  const safeSnippet = bodyText
+    .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
+    .replace(/\b(sk-or-v1-|sk-|nvapi-|xai-|AIza)[a-zA-Z0-9_\-]{12,}\b/g, '[REDACTED_KEY]')
+    .replace(/(api[_-]?key["']?\s*[:=]\s*["']?)[^\s"',&}]+/gi, '$1[REDACTED]')
+    .slice(0, 140);
   if (
     status === 401 ||
     status === 403 ||

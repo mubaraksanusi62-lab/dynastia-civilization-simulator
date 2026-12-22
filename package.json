@@ -1,15 +1,19 @@
 {
-  "name": "react-example",
+  "name": "dynastia",
+  "description": "DYNASTIA — A living grand strategy civilization simulator where AI-governed kingdoms rise, negotiate, war, evolve, and collapse under God Mode observation.",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "clean": "rm -rf dist dev-dist server.js",
+    "lint": "tsc --noEmit",
+    "check:rules": "eslint firestore.rules",
+    "test": "tsx --test src/engine/*.test.ts",
+    "check": "npm run lint && npm run check:rules && npm test && npm run build"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

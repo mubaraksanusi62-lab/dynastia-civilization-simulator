@@ -46,14 +46,29 @@ function isSupportedProvider(value: unknown): value is ServerProviderId {
   return value === 'openrouter' || value === 'nvidia' || value === 'grok' || value === 'glm5';
 }
 
+const MODEL_ID_PATTERN = /^[a-zA-Z0-9._:/\-]+$/;
+
+function isValidModelId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 140 && MODEL_ID_PATTERN.test(value.trim());
+}
+
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
-  app.set('trust proxy', true);
+  app.disable('x-powered-by');
+  const trustProxyEnv = process.env.TRUST_PROXY?.trim();
+  app.set('trust proxy', trustProxyEnv ? (trustProxyEnv === 'true' ? true : Number(trustProxyEnv) || 1) : 1);
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
   app.use(express.json({ limit: '256kb' }));
 
   const decisionLimiter = createRateLimiter(120, 60_000);
   const testLimiter = createRateLimiter(25, 60_000);
+  const modelsLimiter = createRateLimiter(60, 60_000);
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'dynastia-server' });
@@ -63,7 +78,7 @@ async function startServer() {
     res.json({ providers: getProvidersStatus() });
   });
 
-  app.get('/api/ai/models/:provider', async (req, res) => {
+  app.get('/api/ai/models/:provider', modelsLimiter, async (req, res) => {
     const provider = req.params.provider;
     if (!isSupportedProvider(provider)) {
       res.status(400).json({ error: 'Unsupported provider. Supported providers: openrouter, nvidia, grok, glm5.' });
@@ -79,7 +94,11 @@ async function startServer() {
       res.status(400).json({ ok: false, message: 'Unsupported provider. Supported providers: openrouter, nvidia, grok, glm5.' });
       return;
     }
-    const cleanModel = typeof model === 'string' && model.length <= 120 ? model.trim() : undefined;
+    if (model !== undefined && model !== '' && !isValidModelId(model)) {
+      res.status(400).json({ ok: false, message: 'Invalid model identifier format.' });
+      return;
+    }
+    const cleanModel = typeof model === 'string' && model.trim().length > 0 ? model.trim() : undefined;
     const result = await testProviderConnectivity(provider, cleanModel);
     res.json(result);
   });
@@ -94,7 +113,7 @@ async function startServer() {
       res.status(400).json({ ok: false, error: 'Unsupported AI provider. Supported providers: openrouter, nvidia, grok, glm5.' });
       return;
     }
-    if (typeof model !== 'string' || model.length === 0 || model.length > 140) {
+    if (!isValidModelId(model)) {
       res.status(400).json({ ok: false, error: 'Invalid model identifier' });
       return;
     }
@@ -141,6 +160,16 @@ async function startServer() {
       });
     }
   }
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const isSyntaxErr = err instanceof SyntaxError && 'status' in err;
+    if (isSyntaxErr) {
+      res.status(400).json({ ok: false, error: 'Malformed JSON request body.' });
+      return;
+    }
+    console.error('Unhandled server error:', err instanceof Error ? err.message : 'Unknown error');
+    res.status(500).json({ ok: false, error: 'Internal server error' });
+  });
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`DYNASTIA server listening on http://0.0.0.0:${PORT}`);
